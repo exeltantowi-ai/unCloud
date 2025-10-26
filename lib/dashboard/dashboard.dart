@@ -264,58 +264,47 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               const SizedBox(height: 16),
               Padding(
-                padding: const EdgeInsets.all(8.0),
-                child: Wrap(
-                  spacing: 9, // jarak horizontal antar tombol
-                  runSpacing: 9, // jarak vertikal antar tombol
-                  alignment: WrapAlignment.center,
+                padding: const EdgeInsets.all(2.0),
+                child: Row(
                   children: [
-                    _DashboardButton(
-                      onTap: () {},
-                      icon: Image.asset("assets/images/accountSetting.png"),
-                      label: 'Account Setting',
+                    Flexible(
+                      flex: 1,
+                      child: _DashboardButton(
+                        onTap: () {},
+                        icon: Image.asset("assets/images/learnunCloud.png"),
+                        label: 'Learn unCloud',
+                      ),
                     ),
-                    _DashboardButton(
-                      onTap: () {},
-                      icon: Image.asset("assets/images/learnunCloud.png"),
-                      label: 'Learn unCloud',
+                    Flexible(
+                      flex: 1,
+                      child: _DashboardButton(
+                        onTap: () {},
+                        icon: Image.asset("assets/images/agreement.png"),
+                        label: 'Terms & Condition',
+                      ),
                     ),
-                    // _DashboardButton(
-                    //   onTap: () {},
-                    //   icon: Image.asset("assets/images/learnunCloud.png"),
-                    //   label: 'Premium Feature',
-                    // ),
-                    _DashboardButton(
-                      onTap: () {},
-                      icon: Image.asset("assets/images/notification.png"),
-                      label: 'Notification',
+                    Flexible(
+                      flex: 1,
+                      child: _DashboardButton(
+                        onTap: () {},
+                        icon: Image.asset("assets/images/support.png"),
+                        label: 'Support',
+                      ),
                     ),
-                    // _DashboardButton(
-                    //   onTap: () {},
-                    //   icon: Image.asset("assets/images/notification.png"),
-                    //   label: 'Reset all settings',
-                    // ),
-                    _DashboardButton(
-                      onTap: () {},
-                      icon: Image.asset("assets/images/agreement.png"),
-                      label: 'Terms & Condition',
-                    ),
-                    _DashboardButton(
-                      onTap: () {},
-                      icon: Image.asset("assets/images/support.png"),
-                      label: 'Support',
-                    ),
-                    _DashboardButton(
-                      onTap: () {
-                        Preference.setPreferenceLogin("", "");
+                    Flexible(
+                      flex: 1,
+                      child: _DashboardButton(
+                        onTap: () {
+                          Preference.setPreferenceLogin("", "");
 
-                        Navigator.pushReplacement(
-                            context,
-                            MaterialPageRoute(
-                                builder: (_) => const LoginScreen()));
-                      },
-                      icon: Image.asset("assets/images/logout.png"),
-                      label: 'Logout',
+                          Navigator.pushReplacement(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const LoginScreen()));
+                        },
+                        icon: Image.asset("assets/images/logout.png"),
+                        label: 'Logout',
+                      ),
                     ),
                   ],
                 ),
