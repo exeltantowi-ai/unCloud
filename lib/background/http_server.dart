@@ -69,6 +69,15 @@ class HttpServerHandler extends TaskHandler {
         // 🔹 GET /ping → info server
         // ───────────────────────────────
         if (req.method == 'GET' && path == '/ping') {
+          final qp = req.uri.queryParameters;
+          var emailConncect = qp['sub'] ?? '';
+          var email = await Preference.getEmail();
+
+          if (email != emailConncect) {
+            _json(req, {'error': 'Invalid Email'}, status: 403);
+            continue;
+          }
+
           await FlutterForegroundTask.saveData(
             key: 'client_count_$_port',
             value: "1",

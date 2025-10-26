@@ -50,12 +50,13 @@ class SetupBackupScreenState extends State<SetupStorageScreen> {
 
   Future<void> pingServer(BuildContext context, String host, int port) async {
     try {
-      final url = Uri.parse('http://$host:$port/ping');
+      var email = await Preference.getEmail();
+      final url = Uri.parse('http://$host:$port/ping?sub=$email');
       debugPrint('🌐 Connecting to $url');
-      final res = await http.get(url).timeout(const Duration(seconds: 10));
+      final res = await http.get(url).timeout(const Duration(minutes: 1));
 
       if (res.statusCode != 200) {
-        throw Exception('Server responded with status ${res.statusCode}');
+        throw Exception('make sure your gmail account same for both phone');
       }
 
       // 1️⃣ Decode JSON dari HP1

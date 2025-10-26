@@ -2,11 +2,15 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:uncloud_app/main.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
 final Directory uncloudBase = Directory('/storage/emulated/0/Uncloud');
@@ -139,6 +143,29 @@ Future<Directory> getRootDir(String sub) async {
   }
 }
 
+Future<Directory> getRootDirDownload() async {
+  // ⚠️ Android: pakai shared storage /storage/emulated/0/Uncloud
+  if (Platform.isAndroid) {
+    final external = Directory('/storage/emulated/0/Download/Uncloud');
+    try {
+      if (!await external.exists()) {
+        await external.create(recursive: true);
+      }
+      return external;
+    } catch (_) {
+      // Kalau gagal (izin/akses), fallback ke app documents
+    }
+  }
+
+  // iOS / fallback
+  try {
+    final dir = await getApplicationDocumentsDirectory();
+    return dir;
+  } catch (_) {
+    return Directory.systemTemp.createTemp('uncloud');
+  }
+}
+
 Future<bool> ensureStoragePermission() async {
   if (Platform.isAndroid) {
     // Untuk Android 11+ bila pakai MANAGE_EXTERNAL_STORAGE:
@@ -185,6 +212,36 @@ bool isDocumentFile(String ext) {
     '.mobi',
     '.xps',
     '.pages',
+    '.mp4',
+    '.mkv',
+    '.avi',
+    '.mov',
+    '.wmv',
+    '.flv',
+    '.webm',
+    '.mpeg',
+    '.mpg',
+    '.3gp',
+    '.m4v',
+    '.ts',
+    '.vob',
+    '.ogv',
+    '.f4v',
+    '.mp3',
+    '.wav',
+    '.m4a',
+    '.aac',
+    '.flac',
+    '.ogg',
+    '.oga',
+    '.wma',
+    '.alac',
+    '.aiff',
+    '.amr',
+    '.opus',
+    '.mid',
+    '.midi',
+    '.caf',
   ];
 
   return allowedExtensions.contains(ext.toLowerCase());
@@ -224,5 +281,52 @@ Future<void> openFileByType({
   await launchUrlString(
     fileUrl,
     mode: LaunchMode.externalApplication, // prefer buka di app eksternal
+  );
+}
+
+Future<void> downloadFile(String url, String fileName) async {
+  try {
+    // Dapatkan direktori penyimpanan (Downloads)
+    Directory appDocDir = await getRootDirDownload();
+    String savePath = "${appDocDir.path}/$fileName";
+    debugPrint(savePath);
+    // Gunakan Dio untuk download
+    Dio dio = Dio();
+    await dio.download(
+      url,
+      savePath,
+      onReceiveProgress: (received, total) {
+        // if (total != -1) {
+        //   double progress = received / total * 100;
+        //   print("Download progress: ${progress.toStringAsFixed(0)}%");
+        // }
+      },
+    );
+
+    await showDownloadNotification(fileName);
+  } catch (e) {
+    // print("Gagal download: $e");
+  }
+}
+
+Future<void> showDownloadNotification(String fileName) async {
+  const AndroidNotificationDetails androidPlatformChannelSpecifics =
+      AndroidNotificationDetails(
+    'download_channel', // id unik
+    'Download Notifications',
+    channelDescription: 'Notifikasi saat file selesai diunduh',
+    importance: Importance.max,
+    priority: Priority.high,
+    showWhen: false,
+  );
+
+  const NotificationDetails platformChannelSpecifics =
+      NotificationDetails(android: androidPlatformChannelSpecifics);
+
+  await flutterLocalNotificationsPlugin.show(
+    0, // id notifikasi
+    'Download selesai ✅',
+    'File "$fileName" berhasil diunduh',
+    platformChannelSpecifics,
   );
 }

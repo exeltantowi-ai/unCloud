@@ -22,6 +22,8 @@ class _FolderListPageState extends State<FolderListPage> {
   final TextEditingController _searchController = TextEditingController();
   final TextEditingController _folderNameController = TextEditingController();
   List<Map<String, dynamic>> _folders = [];
+  int selectedCount = 0;
+  bool checkFile = false;
   String _searchQuery = '';
   bool _isLoading = false;
   String ip = "";
@@ -54,14 +56,20 @@ class _FolderListPageState extends State<FolderListPage> {
                 .map((e) => Map<String, dynamic>.from(e as Map))
                 .toList();
         setState(() {
+          int id = 1;
           _folders = data
               .map((e) => {
+                    'id': id++,
                     'name': e['name']?.toString() ?? '',
                     'date': formatDate(e['modified']),
                     'type': e['type']?.toString() ?? '',
-                    'path': e['path']?.toString() ?? ''
+                    'path': e['path']?.toString() ?? '',
+                    'order': e['type']?.toString() == 'folder' ? 1 : 2,
+                    'checked': false
                   })
               .toList();
+
+          _folders.sort((a, b) => a['order'].compareTo(b['order']));
         });
       } else {
         debugPrint('Failed to load folder list: ${response.statusCode}');
@@ -213,6 +221,88 @@ class _FolderListPageState extends State<FolderListPage> {
             ),
             const Divider(height: 1),
             const SizedBox(height: 16),
+            checkFile
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: hPad, vertical: 8),
+                    child: Row(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.all(8.0),
+                          child: IconButton(
+                              icon: const Icon(Icons.close),
+                              onPressed: () {
+                                for (var folder in _folders) {
+                                  folder['checked'] = false;
+                                  selectedCount = 0;
+                                  checkFile = false;
+                                }
+                                setState(() {});
+                              },
+                              iconSize: 30,
+                              color: Colors.black54),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(8.0),
+                          child: Text("$selectedCount Select",
+                              style: const TextStyle(fontSize: 16)),
+                        ),
+                        const Spacer(),
+                        Padding(
+                          padding: const EdgeInsets.all(8.0),
+                          child: IconButton(
+                              icon: const Icon(Icons.download),
+                              onPressed: () {
+                                for (var folder in _folders) {
+                                  if (folder['type'] != "folder" &&
+                                      folder['checked']) {
+                                    final fullUrl =
+                                        'http://$ip:$port/image?path=${Uri.encodeComponent(folder['path'])}';
+
+                                    downloadFile(
+                                        fullUrl, folder['name'] ?? 'Image');
+                                    folder['checked'] = false;
+                                  }
+                                }
+                                selectedCount = 0;
+                                checkFile = false;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                      content:
+                                          Text('File Berhasil didownload')),
+                                );
+                                setState(() {});
+                              },
+                              iconSize: 30,
+                              color: Colors.black54),
+                        ),
+                        const Padding(
+                          padding: EdgeInsets.all(8.0),
+                          child: Icon(Icons.delete,
+                              size: 30, color: Colors.black54),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(8.0),
+                          child: IconButton(
+                              icon: const Icon(Icons.select_all),
+                              onPressed: () {
+                                int counted = 1;
+                                for (var folder in _folders) {
+                                  folder['checked'] = true;
+                                  if (folder['type'] != "folder") {
+                                    selectedCount = counted++;
+                                  }
+                                  checkFile = true;
+                                }
+                                setState(() {});
+                              },
+                              iconSize: 30,
+                              color: Colors.black54),
+                        ),
+                      ],
+                    ),
+                  )
+                : const SizedBox(),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: hPad),
               child: TextField(
@@ -241,16 +331,6 @@ class _FolderListPageState extends State<FolderListPage> {
               ),
             ),
             const SizedBox(height: 10),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 8),
-              child: Row(
-                children: [
-                  Text('Name', style: TextStyle(fontWeight: FontWeight.bold)),
-                  Spacer(),
-                  Icon(Icons.grid_view, size: 18, color: Colors.black54),
-                ],
-              ),
-            ),
             Expanded(
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
@@ -267,60 +347,135 @@ class _FolderListPageState extends State<FolderListPage> {
                               final folder = filteredFolders[index];
                               final thumbUrl = 'http://$ip:$port/thumbnail'
                                   '?path=${Uri.encodeComponent(folder['path'])}&w=320&h=320';
-                              return ListTile(
-                                onTap: () {
-                                  if (folder['type'] == 'image') {
-                                    final fullUrl =
-                                        'http://$ip:$port/image?path=${Uri.encodeComponent(folder['path'])}';
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => ImagePreviewScreen(
-                                          imageUrl: fullUrl,
-                                          title: folder['name'] ?? 'Image',
+                              return Padding(
+                                padding: EdgeInsets.only(
+                                    bottom: filteredFolders.length == index + 1
+                                        ? 150
+                                        : 0),
+                                child: ListTile(
+                                  onTap: () {
+                                    if (checkFile) {
+                                      if (folder['checked']) {
+                                        folder['checked'] = false;
+                                      } else {
+                                        folder['checked'] = true;
+                                      }
+                                      setState(() {});
+                                    } else if (folder['type'] == 'image' &&
+                                        !checkFile) {
+                                      final fullUrl =
+                                          'http://$ip:$port/image?path=${Uri.encodeComponent(folder['path'])}';
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => ImagePreviewScreen(
+                                            imageUrl: fullUrl,
+                                            title: folder['name'] ?? 'Image',
+                                          ),
                                         ),
-                                      ),
-                                    );
-                                  } else if (folder['type'] == 'folder') {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => SubFolderListPage(
-                                          ip: widget.ip,
-                                          port: widget.port,
-                                          sub: folder['name'],
+                                      );
+                                    } else if (folder['type'] == 'folder') {
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => SubFolderListPage(
+                                            ip: widget.ip,
+                                            port: widget.port,
+                                            sub: folder['name'],
+                                          ),
                                         ),
-                                      ),
-                                    );
-                                  } else if (folder['type'] == 'file') {
-                                    openFileByType(
-                                        ip: ip, port: port, folder: folder);
-                                  }
-                                },
-                                contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: hPad),
-                                leading: () {
-                                  if (folder['type'] == 'image') {
-                                    return Image.network(
-                                      thumbUrl,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) =>
-                                          const Icon(Icons.broken_image),
-                                    );
-                                  } else if (folder['type'] == 'file') {
-                                    return const Icon(Icons.file_open,
-                                        color: Colors.black87);
-                                  } else {
-                                    return const Icon(Icons.folder,
-                                        color: Colors.black87);
-                                  }
-                                }(),
-                                title: Text(folder['name']!),
-                                subtitle: Text(folder['date']!),
-                                trailing: IconButton(
-                                  icon: const Icon(Icons.more_vert,
-                                      color: Colors.black54),
-                                  onPressed: () {},
+                                      );
+                                    } else if (folder['type'] == 'file' &&
+                                        !checkFile) {
+                                      openFileByType(
+                                          ip: ip, port: port, folder: folder);
+                                    }
+                                  },
+                                  contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: hPad),
+                                  leading: () {
+                                    if (folder['type'] == 'image') {
+                                      return Image.network(
+                                        thumbUrl,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, __, ___) =>
+                                            const Icon(Icons.broken_image),
+                                      );
+                                    } else if (folder['type'] == 'file') {
+                                      return const Icon(Icons.file_open,
+                                          color: Colors.black87);
+                                    } else {
+                                      return const Icon(Icons.folder,
+                                          color: Colors.black87);
+                                    }
+                                  }(),
+                                  title: Text(folder['name']!),
+                                  subtitle: Text(folder['date']!),
+                                  trailing: folder['type'] == 'folder'
+                                      ? const SizedBox()
+                                      : checkFile
+                                          ? Checkbox(
+                                              value: folder['checked'],
+                                              onChanged: (value) {
+                                                setState(() {
+                                                  folder['checked'] = value!;
+                                                  if (value) {
+                                                    selectedCount++;
+                                                  } else {
+                                                    selectedCount--;
+                                                  }
+                                                });
+                                              },
+                                            )
+                                          : PopupMenuButton<String>(
+                                              icon: const Icon(Icons.more_vert,
+                                                  color: Colors.black54),
+                                              onSelected: (value) {
+                                                if (value == 'download') {
+                                                  // aksi download di sini
+                                                  debugPrint('Download tapped');
+                                                  // Contoh:
+                                                  final fullUrl =
+                                                      'http://$ip:$port/image?path=${Uri.encodeComponent(folder['path'])}';
+
+                                                  downloadFile(
+                                                      fullUrl,
+                                                      folder['name'] ??
+                                                          'Image');
+                                                }
+                                                if (value == 'select') {
+                                                  setState(() {
+                                                    checkFile = true;
+                                                  });
+                                                }
+                                              },
+                                              itemBuilder: (context) => [
+                                                const PopupMenuItem(
+                                                  value: 'download',
+                                                  child: Row(
+                                                    children: [
+                                                      Icon(Icons.download,
+                                                          color:
+                                                              Colors.black54),
+                                                      SizedBox(width: 8),
+                                                      Text('Download'),
+                                                    ],
+                                                  ),
+                                                ),
+                                                const PopupMenuItem(
+                                                  value: 'select',
+                                                  child: Row(
+                                                    children: [
+                                                      Icon(Icons.check,
+                                                          color:
+                                                              Colors.black54),
+                                                      SizedBox(width: 8),
+                                                      Text('Select'),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                 ),
                               );
                             },

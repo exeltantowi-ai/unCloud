@@ -101,7 +101,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           };
         }
 
-        final uri = Uri.parse('http://$ip:$port/ping');
+        final uri = Uri.parse('http://$ip:$port/ping?sub=$email');
 
         try {
           final res = await http.get(uri).timeout(const Duration(seconds: 10));

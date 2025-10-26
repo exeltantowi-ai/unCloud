@@ -32,7 +32,7 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       }
     } catch (error) {
-      // ignore: use_build_context_synchronously
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Login gagal: $error')),
       );
@@ -44,7 +44,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-
+    _googleSignIn.disconnect();
     _googleSignIn.signInSilently();
   }
 
@@ -126,20 +126,20 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     const SizedBox(height: 12),
                     // Apple Button
-                    ElevatedButton.icon(
-                      icon: const Icon(Icons.apple),
-                      label: const Text("Sign In With Apple"),
-                      onPressed: _signInWithApple,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.black,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        textStyle: const TextStyle(fontSize: 16),
-                      ),
-                    ),
+                    // ElevatedButton.icon(
+                    //   icon: const Icon(Icons.apple),
+                    //   label: const Text("Sign In With Apple"),
+                    //   onPressed: _signInWithApple,
+                    //   style: ElevatedButton.styleFrom(
+                    //     backgroundColor: Colors.black,
+                    //     foregroundColor: Colors.white,
+                    //     padding: const EdgeInsets.symmetric(vertical: 14),
+                    //     shape: RoundedRectangleBorder(
+                    //       borderRadius: BorderRadius.circular(8),
+                    //     ),
+                    //     textStyle: const TextStyle(fontSize: 16),
+                    //   ),
+                    // ),
                   ],
                 ),
               ),
