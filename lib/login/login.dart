@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:uncloud_app/components/session.dart';
+import 'package:uncloud_app/components/shared.dart';
 import 'package:uncloud_app/dashboard/dashboard.dart';
+import 'package:uncloud_app/model/login.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -14,32 +16,49 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   // final TextEditingController _referralController = TextEditingController();
   final GoogleSignIn _googleSignIn = GoogleSignIn(
-    scopes: [
-      'email',
-    ],
+    scopes: ['email', 'profile'],
+    serverClientId:
+        '489064653501-n7rrkrj9c8uej0873kp8l91dctvm5bqv.apps.googleusercontent.com', // Web Client ID
   );
 
-  Future<void> _signInWithGoogle() async {
+  Future<void> _signInWithGoogle(BuildContext context) async {
     try {
+      _googleSignIn.disconnect();
+      _googleSignIn.signInSilently();
       GoogleSignInAccount? account = await _googleSignIn.signIn();
+
       if (account != null) {
-        Preference.setPreferenceLogin(account.displayName!, account.email);
-        // Navigasi ke Dashboard
-        if (!mounted) return;
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (_) => const DashboardScreen()),
-        );
+        GoogleSignInAuthentication auth = await account.authentication;
+
+        String? idToken = auth.idToken;
+        LoginModel.login(idToken!).then((result) {
+          if (result.status) {
+            Preference.setPreferenceLogin(
+                account.displayName!,
+                account.email,
+                result.accessToken,
+                result.refreshToken,
+                getGoogleId(result.accessToken));
+            if (!context.mounted) return;
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(builder: (_) => const DashboardScreen()),
+            );
+          } else {
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Login gagal')),
+            );
+          }
+        });
       }
     } catch (error) {
-      if (!mounted) return;
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Login gagal: $error')),
+        const SnackBar(content: Text('Login gagal')),
       );
     }
   }
-
-  void _signInWithApple() {}
 
   @override
   void initState() {
@@ -113,7 +132,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         height: 24,
                       ),
                       label: const Text("Sign In With Google"),
-                      onPressed: _signInWithGoogle,
+                      onPressed: () {
+                        _signInWithGoogle(context);
+                      },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.white,
                         foregroundColor: Colors.black,

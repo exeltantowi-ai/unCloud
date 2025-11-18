@@ -3,13 +3,13 @@ import 'dart:math';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:uncloud_app/components/session.dart';
 import 'package:uncloud_app/main.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
@@ -41,6 +41,12 @@ Future<Directory?> resolveUnderUncloudDir(String inputPath) async {
     return null; // tolak path di luar Uncloud
   }
   return Directory(normalized);
+}
+
+Future<String> wsUrl() async {
+  String token = await Preference.getToken();
+
+  return 'ws://192.168.1.3:3001/ws?token=$token';
 }
 
 Future<int> getAvailablePort() async {
@@ -289,7 +295,6 @@ Future<void> downloadFile(String url, String fileName) async {
     // Dapatkan direktori penyimpanan (Downloads)
     Directory appDocDir = await getRootDirDownload();
     String savePath = "${appDocDir.path}/$fileName";
-    debugPrint(savePath);
     // Gunakan Dio untuk download
     Dio dio = Dio();
     await dio.download(

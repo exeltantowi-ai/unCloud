@@ -19,7 +19,6 @@ Future<void> main() async {
 
   final ok = await ensureStoragePermission();
   if (!ok) {
-    debugPrint('Izin storage belum diberikan');
     return;
   }
   runApp(const MyApp());

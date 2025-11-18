@@ -60,13 +60,9 @@ class _SubFolderListPageState extends State<SubFolderListPage> {
     }
 
     final resp = await req.send();
-    final body = await resp.stream.bytesToString();
     if (resp.statusCode == 200) {
-      debugPrint('✅ Uploaded: $body');
       _fetchFolderList();
-    } else {
-      debugPrint('❌ Upload failed: ${resp.statusCode} $body');
-    }
+    } else {}
   }
 
   Future<void> _pickAndUploadFiles() async {
@@ -153,11 +149,7 @@ class _SubFolderListPageState extends State<SubFolderListPage> {
 
           _folders.sort((a, b) => a['order'].compareTo(b['order']));
         });
-      } else {
-        debugPrint('Failed to load folder list: ${response.statusCode}');
-      }
-    } catch (e) {
-      debugPrint('Error fetching folders: $e');
+      } else {}
     } finally {
       setState(() => _isLoading = false);
     }
@@ -361,7 +353,6 @@ class _SubFolderListPageState extends State<SubFolderListPage> {
                                       } else {
                                         folder['checked'] = true;
                                       }
-                                      debugPrint(folder['checked']);
                                       setState(() {});
                                     } else if (folder['type'] == 'image' &&
                                         !checkFile) {
@@ -434,8 +425,6 @@ class _SubFolderListPageState extends State<SubFolderListPage> {
                                                   color: Colors.black54),
                                               onSelected: (value) {
                                                 if (value == 'download') {
-                                                  // aksi download di sini
-                                                  debugPrint('Download tapped');
                                                   // Contoh:
                                                   final fullUrl =
                                                       'http://$ip:$port/image?path=${Uri.encodeComponent(folder['path'])}';

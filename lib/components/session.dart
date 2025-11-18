@@ -3,10 +3,25 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class Preference {
-  static void setPreferenceLogin(String userName, email) async {
+  static void setPreferenceLogin(
+      String userName, email, token, refreshToken, googleID) async {
     final pref = await SharedPreferences.getInstance();
     pref.setString("user_name", userName);
     pref.setString("email", email);
+    pref.setString("googleID", googleID);
+    pref.setString("token", token);
+    pref.setString("refresh_token", refreshToken);
+  }
+
+  static void setToken(token, refreshToken) async {
+    final pref = await SharedPreferences.getInstance();
+    pref.setString("token", token);
+    pref.setString("refresh_token", refreshToken);
+  }
+
+  static Future<String> getGoogleID() async {
+    SharedPreferences pref = await SharedPreferences.getInstance();
+    return pref.getString("googleID") ?? "";
   }
 
   static Future<String> getEmail() async {
@@ -17,6 +32,16 @@ class Preference {
   static Future<String> getUserName() async {
     SharedPreferences pref = await SharedPreferences.getInstance();
     return pref.getString("user_name") ?? "";
+  }
+
+  static Future<String> getToken() async {
+    SharedPreferences pref = await SharedPreferences.getInstance();
+    return pref.getString("token") ?? "";
+  }
+
+  static Future<String> getRefreshToken() async {
+    SharedPreferences pref = await SharedPreferences.getInstance();
+    return pref.getString("refresh_token") ?? "";
   }
 
   /// Simpan list koneksi (array of map)

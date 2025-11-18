@@ -1,5 +1,4 @@
 // lib/background/foreground_helper.dart
-import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'server_service.dart'; // berisi ServerTaskHandler & startCallback
 
@@ -40,10 +39,6 @@ class ForegroundHelper {
   }
 
   static Future<void> stopService() async {
-    final stopped = await FlutterForegroundTask.stopService();
-    // ignore: unrelated_type_equality_checks
-    if (stopped == true) {
-      debugPrint('🛑 Foreground service stopped');
-    }
+    await FlutterForegroundTask.stopService();
   }
 }

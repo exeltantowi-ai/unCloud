@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:disk_space_plus/disk_space_plus.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:image/image.dart';
 import 'package:mime/mime.dart';
@@ -70,10 +71,10 @@ class HttpServerHandler extends TaskHandler {
         // ───────────────────────────────
         if (req.method == 'GET' && path == '/ping') {
           final qp = req.uri.queryParameters;
-          var emailConncect = qp['sub'] ?? '';
-          var email = await Preference.getEmail();
 
-          if (email != emailConncect) {
+          var googleIDConnect = qp['sub'] ?? '';
+          var googleID = await Preference.getGoogleID();
+          if (googleID != googleIDConnect) {
             _json(req, {'error': 'Invalid Email'}, status: 403);
             continue;
           }
@@ -84,8 +85,12 @@ class HttpServerHandler extends TaskHandler {
           );
 
           final info = await buildDeviceInfo();
+          double? freeSpace = await DiskSpacePlus.getFreeDiskSpace;
+          double? totalSpace = await DiskSpacePlus.getTotalDiskSpace;
           info['ip'] = await getLocalIpAddress();
           info['port'] = _port;
+          info['freeSpace'] = freeSpace;
+          info['totalSpace'] = totalSpace;
           _json(req, info);
           continue;
         }
