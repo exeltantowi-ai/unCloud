@@ -761,6 +761,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ),
                     ],
                   )),
+              const SizedBox(height: 30),
             ],
           ),
         ),
@@ -779,13 +780,14 @@ class StorageBar extends StatelessWidget {
     required this.totalSpace,
   });
 
-  String formatGB(double value) => "${value.toStringAsFixed(2)} GB";
+  String formatGB(double value) => "${(value / 1024).toStringAsFixed(2)} GB";
 
   @override
   Widget build(BuildContext context) {
     final used = totalSpace - freeSpace;
     final percent = used / totalSpace;
 
+    debugPrint(freeSpace.toString());
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Column(
