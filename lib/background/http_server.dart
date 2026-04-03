@@ -17,12 +17,30 @@ import 'package:uncloud_app/helper/helper.dart';
 class HttpServerHandler extends TaskHandler {
   HttpServer? _httpServer;
   late int _port;
+  String _googleID = '';
+  String _deviceId = '';
+  String _sdCardPath = ''; // empty string means no SD card
+
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
     // Ambil argumen dari startService (mis. "PORT:50505")
     final args = await FlutterForegroundTask.getData<String>(key: 'args');
     final parsed = (args ?? '').split(':');
     _port = parsed.length == 2 ? int.tryParse(parsed[1]) ?? 50505 : 50505;
+
+    // Read Google ID passed from main isolate
+    _googleID =
+        await FlutterForegroundTask.getData<String>(key: 'googleID') ?? '';
+    // Fallback to SharedPreferences if not passed explicitly
+    if (_googleID.isEmpty) {
+      _googleID = await Preference.getGoogleID();
+    }
+
+    // Read device identity and SD card path saved before service start
+    _deviceId =
+        await FlutterForegroundTask.getData<String>(key: 'deviceId') ?? '';
+    _sdCardPath =
+        await FlutterForegroundTask.getData<String>(key: 'sdCardPath') ?? '';
 
     await _startHttpServer();
 
@@ -73,8 +91,7 @@ class HttpServerHandler extends TaskHandler {
           final qp = req.uri.queryParameters;
 
           var googleIDConnect = qp['sub'] ?? '';
-          var googleID = await Preference.getGoogleID();
-          if (googleID != googleIDConnect) {
+          if (_googleID.isNotEmpty && _googleID != googleIDConnect) {
             _json(req, {'error': 'Invalid Email'}, status: 403);
             continue;
           }
@@ -85,12 +102,19 @@ class HttpServerHandler extends TaskHandler {
           );
 
           final info = await buildDeviceInfo();
-          double? freeSpace = await DiskSpacePlus.getFreeDiskSpace;
-          double? totalSpace = await DiskSpacePlus.getTotalDiskSpace;
+          double? freeSpace = await DiskSpacePlus().getFreeDiskSpace;
+          double? totalSpace = await DiskSpacePlus().getTotalDiskSpace;
           info['ip'] = await getLocalIpAddress();
           info['port'] = _port;
           info['freeSpace'] = freeSpace;
           info['totalSpace'] = totalSpace;
+          info['deviceId'] = _deviceId;
+          info['sdCardPath'] =
+              _sdCardPath.isNotEmpty ? _sdCardPath : null;
+          // SD card space: not available from DiskSpacePlus in isolate;
+          // sender uses sdCardPath presence to show picker, space shown from cached data
+          info['sdFreeSpace'] = null;
+          info['sdTotalSpace'] = null;
           _json(req, info);
           continue;
         }
@@ -318,12 +342,21 @@ class HttpServerHandler extends TaskHandler {
 
           // Subfolder relatif di bawah Uncloud (opsional)
           final sub = req.uri.queryParameters['sub'] ?? '';
-          final baseNorm = p.normalize(uncloudBase.absolute.path);
-          final destDirPath =
-              sub.isEmpty ? baseNorm : p.normalize(p.join(baseNorm, sub));
+          final dest = req.uri.queryParameters['dest'] ?? 'internal';
 
-          // Cegah path traversal
-          if (!destDirPath.startsWith(baseNorm)) {
+          // Choose base: internal storage or SD card
+          final String activeBase;
+          if (dest == 'sdcard' && _sdCardPath.isNotEmpty) {
+            activeBase = p.normalize(_sdCardPath);
+          } else {
+            activeBase = p.normalize(uncloudBase.absolute.path);
+          }
+
+          final destDirPath =
+              sub.isEmpty ? activeBase : p.normalize(p.join(activeBase, sub));
+
+          // Cegah path traversal — must stay within chosen base
+          if (!destDirPath.startsWith(activeBase)) {
             _json(req, {'error': 'Invalid sub path'}, status: 400);
             await req.response.close();
             continue;
@@ -332,12 +365,11 @@ class HttpServerHandler extends TaskHandler {
           final destDir = Directory(destDirPath);
           await destDir.create(recursive: true);
 
-          // Parse multipart parts
+          // Parse multipart parts — stream chunk-by-chunk, never buffer entire file
           final transformer = MimeMultipartTransformer(boundary);
-          final parts = await transformer.bind(req).toList();
 
           final saved = <Map<String, dynamic>>[];
-          for (final part in parts) {
+          await for (final part in transformer.bind(req)) {
             final cd = part.headers['content-disposition'] ?? '';
             final match = RegExp(r'filename="([^"]*)"').firstMatch(cd);
             if (match == null) {
@@ -357,7 +389,7 @@ class HttpServerHandler extends TaskHandler {
             }
 
             final outPath = p.normalize(p.join(destDir.path, filename));
-            if (!outPath.startsWith(baseNorm)) {
+            if (!outPath.startsWith(activeBase)) {
               await part.drain();
               await req.response.close();
               continue;

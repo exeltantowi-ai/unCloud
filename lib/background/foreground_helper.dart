@@ -26,9 +26,20 @@ class ForegroundHelper {
     );
   }
 
-  static Future<void> startServerService({required int port}) async {
+  static Future<void> startServerService({
+    required int port,
+    String googleID = '',
+    String sdCardPath = '',
+    String deviceId = '',
+  }) async {
     // simpan argumen agar bisa diambil di handler (onStart)
     await FlutterForegroundTask.saveData(key: 'args', value: 'PORT:$port');
+    if (googleID.isNotEmpty) {
+      await FlutterForegroundTask.saveData(key: 'googleID', value: googleID);
+    }
+    // Save SD card path and deviceId before starting service so onStart() can read them
+    await FlutterForegroundTask.saveData(key: 'sdCardPath', value: sdCardPath);
+    await FlutterForegroundTask.saveData(key: 'deviceId', value: deviceId);
 
     // start service (return Future<bool>)
     await FlutterForegroundTask.startService(
