@@ -35,6 +35,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int selectedIndex = 1;
   String imei = '';
   List<Map<String, dynamic>> storagedevices = [];
+  List<StorageInfo> _localStorageInfo = [];
 
   void bindData() async {
     userName = await Preference.getUserName();
@@ -45,6 +46,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (wasServing) {
       final lastPort = await Preference.getLastServerPort();
       await generateLocalConnection(lastPort);
+      final info = await StorageInfoService.queryLocal();
+      if (mounted) setState(() => _localStorageInfo = info);
     }
     setState(() {});
   }
@@ -217,6 +220,74 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Connection Berhasil ditutup')),
+    );
+  }
+
+  Widget _buildStorageCard() {
+    if (_localStorageInfo.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.green.shade50,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.green.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'AVAILABLE STORAGE',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: Colors.green.shade700,
+              letterSpacing: 1,
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final info in _localStorageInfo) ...[
+            _buildStorageRow(info),
+            const SizedBox(height: 6),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStorageRow(StorageInfo info) {
+    final label = info.isExternal ? 'SD Card' : 'Internal Storage';
+    final freeStr = '${info.freeGB.toStringAsFixed(1)} GB free';
+    final fraction = info.usedFraction.clamp(0.0, 1.0);
+    final color = info.isExternal ? Colors.blue.shade600 : Colors.green.shade600;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label, style: const TextStyle(fontSize: 11)),
+            Text(freeStr,
+                style: TextStyle(
+                    fontSize: 11, fontWeight: FontWeight.w600, color: color)),
+          ],
+        ),
+        const SizedBox(height: 2),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: LinearProgressIndicator(
+            value: fraction,
+            backgroundColor: color.withValues(alpha: 0.2),
+            color: color,
+            minHeight: 5,
+          ),
+        ),
+        const SizedBox(height: 1),
+        Text(
+          '${info.usedGB.toStringAsFixed(1)} / ${info.totalGB.toStringAsFixed(1)} GB used',
+          style: const TextStyle(fontSize: 9, color: Colors.grey),
+        ),
+      ],
     );
   }
 
@@ -395,6 +466,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 }
                                 selectedIndex = 0;
                               });
+                              StorageInfoService.queryLocal().then((info) {
+                                if (mounted) setState(() => _localStorageInfo = info);
+                              });
                             },
                             child: Container(
                               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -459,6 +533,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ],
                 ),
               ),
+              if (selectedIndex == 0) _buildStorageCard(),
               const SizedBox(height: 20),
               const Row(
                 mainAxisAlignment: MainAxisAlignment.start,
