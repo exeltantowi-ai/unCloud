@@ -114,6 +114,7 @@ Future<Map<String, dynamic>> buildDeviceInfo() async {
       'brand': info.brand,
       'os': 'Android',
       'osVersion': info.version.release,
+      'deviceId': info.id, // Android ID — stable, no special permissions
     };
   } else if (Platform.isIOS) {
     final info = await deviceInfo.iosInfo;
