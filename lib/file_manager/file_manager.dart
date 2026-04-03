@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -8,10 +10,12 @@ import 'package:uncloud_app/helper/helper.dart';
 class FolderListPage extends StatefulWidget {
   final String ip;
   final int port;
+  final String dest; // 'internal' or 'sdcard'
   const FolderListPage({
     super.key,
     required this.ip,
     required this.port,
+    this.dest = 'internal',
   });
 
   @override
@@ -126,21 +130,47 @@ class _FolderListPageState extends State<FolderListPage> {
   }
 
   Future<void> uploadFiles(String ip, int port, List<String> filePaths,
-      {String? sub}) async {
-    final uri = Uri.parse(
-      'http://$ip:$port/upload${sub == null || sub.isEmpty ? '' : '?sub=${Uri.encodeComponent(sub)}'}',
-    );
-
-    final req = http.MultipartRequest('POST', uri);
-
-    for (final path in filePaths) {
-      req.files.add(await http.MultipartFile.fromPath('files', path));
+      {String? sub, String dest = 'internal'}) async {
+    // Build query string
+    final params = <String>[];
+    if (sub != null && sub.isNotEmpty) {
+      params.add('sub=${Uri.encodeComponent(sub)}');
     }
+    if (dest == 'sdcard') params.add('dest=sdcard');
+    final query = params.isEmpty ? '' : '?${params.join('&')}';
+    final url = 'http://$ip:$port/upload$query';
 
-    final resp = await req.send();
-    if (resp.statusCode == 200) {
-      _fetchFolderList();
-    } else {}
+    try {
+      final dio = Dio();
+      final formData = FormData.fromMap({
+        'files': [
+          for (final path in filePaths)
+            await MultipartFile.fromFile(
+              path,
+              filename: path.split('/').last,
+            ),
+        ],
+      });
+
+      final resp = await dio.post(
+        url,
+        data: formData,
+        options: Options(
+          sendTimeout: const Duration(minutes: 30),
+          receiveTimeout: const Duration(minutes: 30),
+        ),
+      );
+
+      if (resp.statusCode == 200 && mounted) {
+        _fetchFolderList();
+      }
+    } on DioException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Upload failed: ${e.message}')),
+        );
+      }
+    }
   }
 
   Future<void> _pickAndUploadFiles() async {
@@ -150,7 +180,7 @@ class _FolderListPageState extends State<FolderListPage> {
           .where((f) => f.path != null)
           .map((f) => f.path!)
           .toList();
-      await uploadFiles(ip, port, paths, sub: '');
+      await uploadFiles(ip, port, paths, sub: '', dest: widget.dest);
     }
   }
 
