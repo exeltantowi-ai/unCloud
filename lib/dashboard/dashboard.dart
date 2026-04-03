@@ -36,6 +36,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String imei = '';
   List<Map<String, dynamic>> storagedevices = [];
   List<StorageInfo> _localStorageInfo = [];
+  List<SavedSession> _savedSessions = [];
+  int _sendingTabIndex = 1; // 0 = Saved Sessions, 1 = New Devices
 
   void bindData() async {
     userName = await Preference.getUserName();
@@ -92,7 +94,40 @@ class _DashboardScreenState extends State<DashboardScreen> {
             d['status'] = 'connected';
             d['disconnect'] = false;
             d['lastSeen'] = DateTime.now().toIso8601String();
-            if (info != null) d['info'] = info;
+            if (info != null) {
+              d['info'] = info;
+              d['sdCardPath'] = info['sdCardPath'];
+            }
+
+            // Save/update session for Sending tab
+            final deviceId = d['deviceId'] as String? ?? '';
+            if (deviceId.isNotEmpty) {
+              final alreadySaved = await SavedSessionService.isSaved(deviceId);
+              if (!alreadySaved) {
+                await SavedSessionService.save(SavedSession(
+                  deviceId: deviceId,
+                  deviceName: d['deviceName'] as String? ?? 'Unknown',
+                  lastKnownIP: d['ip'] as String,
+                  lastKnownPort: d['port'] as int,
+                  lastConnectedAt: DateTime.now().toIso8601String(),
+                  hasSDCard: d['sdCardPath'] != null,
+                  lastSDFreeSpace: d['sdFreeSpace'] as double?,
+                  lastInternalFreeSpace: d['freeSpace'] as double?,
+                ));
+              } else {
+                await SavedSessionService.update(
+                  deviceId,
+                  newIP: d['ip'] as String,
+                  newPort: d['port'] as int,
+                  internalFree: d['freeSpace'] as double?,
+                  sdFree: d['sdFreeSpace'] as double?,
+                  hasSDCard: d['sdCardPath'] != null,
+                );
+              }
+              d['isSaved'] = true;
+              final updated = await SavedSessionService.loadAll();
+              if (mounted) setState(() => _savedSessions = updated);
+            }
 
             // Trigger auto-sync when device comes back online
             if (wasDisconnected && imei != imeiAddress) {
@@ -291,7 +326,200 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  String _formatDate(String iso) {
+    try {
+      final dt = DateTime.parse(iso);
+      final diff = DateTime.now().difference(dt);
+      if (diff.inDays == 0) return 'today';
+      if (diff.inDays == 1) return 'yesterday';
+      return '${diff.inDays} days ago';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Widget _buildSavedSessionsTab() {
+    final onlineIds = storagedevices
+        .where((d) => d['disconnect'] == false)
+        .map((d) => d['deviceId'] as String? ?? '')
+        .toSet();
+
+    if (_savedSessions.isEmpty) {
+      return const Center(
+        child: Text(
+          'No saved sessions yet.\nConnect to a device to save it.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Colors.grey),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.all(8),
+      itemCount: _savedSessions.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (context, i) {
+        final session = _savedSessions[i];
+        final isOnline = onlineIds.contains(session.deviceId);
+        final liveDevice = storagedevices.firstWhere(
+          (d) => d['deviceId'] == session.deviceId,
+          orElse: () => {},
+        );
+        return ListTile(
+          leading: Stack(
+            children: [
+              const Icon(Icons.phone_android, size: 32),
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: isOnline ? Colors.green : Colors.grey,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 1.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          title: Text(
+            session.deviceName,
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: isOnline ? Colors.black87 : Colors.grey,
+            ),
+          ),
+          subtitle: Text(
+            isOnline
+                ? '${(liveDevice['freeSpace'] as double? ?? session.lastInternalFreeSpace ?? 0).toStringAsFixed(1)} GB free'
+                : 'Last seen ${_formatDate(session.lastConnectedAt)}',
+            style: TextStyle(
+              fontSize: 12,
+              color: isOnline ? Colors.green.shade700 : Colors.grey,
+            ),
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isOnline ? Colors.green.shade50 : Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  isOnline ? 'Online' : 'Offline',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: isOnline ? Colors.green.shade700 : Colors.grey,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                tooltip: 'Remove saved session',
+                onPressed: () async {
+                  await SavedSessionService.delete(session.deviceId);
+                  final updated = await SavedSessionService.loadAll();
+                  setState(() {
+                    _savedSessions = updated;
+                    if (_savedSessions.isEmpty) _sendingTabIndex = 1;
+                  });
+                },
+              ),
+            ],
+          ),
+          onTap: isOnline
+              ? () => _handleSavedSessionTap(session, liveDevice)
+              : () {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                    content: Text(
+                        'Device not on this WiFi. Ask them to open unCloud on the same network.'),
+                  ));
+                },
+        );
+      },
+    );
+  }
+
+  Widget _buildNewDevicesTab() {
+    final newDevices = storagedevices.where((d) => d['isSaved'] != true).toList();
+
+    if (newDevices.isEmpty) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(strokeWidth: 2),
+            SizedBox(height: 12),
+            Text('Scanning for devices…', style: TextStyle(color: Colors.grey)),
+          ],
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.all(8),
+      itemCount: newDevices.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (context, i) {
+        final d = newDevices[i];
+        final ip = (d['ip'] ?? '-').toString();
+        final port = d['port'] as int? ?? 0;
+        return ListTile(
+          leading: const Icon(Icons.phone_android),
+          title: Text(d['deviceName'] as String? ?? 'Unknown'),
+          subtitle: Text(
+            '${(d['freeSpace'] as double? ?? 0).toStringAsFixed(1)} GB free',
+            style: const TextStyle(fontSize: 12),
+          ),
+          trailing: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: Colors.orange.shade50,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Text('New',
+                style: TextStyle(fontSize: 11, color: Colors.deepOrange)),
+          ),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => FolderListPage(ip: ip, port: port),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // Placeholder — implemented in Task 11
+  void _handleSavedSessionTap(SavedSession session, Map<String, dynamic> liveDevice) {
+    final ip = (liveDevice['ip'] ?? '').toString();
+    final port = liveDevice['port'] as int? ?? 0;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FolderListPage(ip: ip, port: port),
+      ),
+    );
+  }
+
   Future<void> loadStorage() async {
+    // Load saved sessions and set smart default tab
+    final sessions = await SavedSessionService.loadAll();
+    if (mounted) {
+      setState(() {
+        _savedSessions = sessions;
+        _sendingTabIndex = sessions.isEmpty ? 1 : 0;
+      });
+    }
+
     // Show cached device list immediately
     final cached = await Preference.getStorageConnection();
     if (cached.isNotEmpty && mounted) {
@@ -301,17 +529,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
 
     // Merge mDNS-discovered devices (LAN-only, no cloud needed)
-    DiscoveryService.discover().listen((discovered) {
+    DiscoveryService.discover().listen((discovered) async {
       if (!mounted) return;
       final host = discovered['host'] as String;
+      final deviceId = discovered['deviceId'] as String? ?? '';
       final alreadyKnown = storagedevices.any((d) => d['ip'] == host);
       if (!alreadyKnown) {
+        final isSaved = deviceId.isNotEmpty && await SavedSessionService.isSaved(deviceId);
+        if (!mounted) return;
         setState(() {
           storagedevices.add({
             'ip': host,
             'port': discovered['port'],
             'deviceName': discovered['deviceName'],
-            'deviceId': discovered['deviceId'] ?? '',
+            'deviceId': deviceId,
+            'isSaved': isSaved,
             'status': 'connected',
             'disconnect': false,
             'freeSpace': 0.0,
@@ -535,6 +767,52 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               if (selectedIndex == 0) _buildStorageCard(),
               const SizedBox(height: 20),
+              if (selectedIndex == 1) ...[
+                DefaultTabController(
+                  length: 2,
+                  initialIndex: _sendingTabIndex,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TabBar(
+                        onTap: (i) => setState(() => _sendingTabIndex = i),
+                        tabs: [
+                          Tab(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.star, size: 14),
+                                const SizedBox(width: 4),
+                                Text('Saved (${_savedSessions.length})'),
+                              ],
+                            ),
+                          ),
+                          const Tab(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.search, size: 14),
+                                SizedBox(width: 4),
+                                Text('New Devices'),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      SizedBox(
+                        height: 320,
+                        child: TabBarView(
+                          physics: const NeverScrollableScrollPhysics(),
+                          children: [
+                            _buildSavedSessionsTab(),
+                            _buildNewDevicesTab(),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else ...[
               const Row(
                 mainAxisAlignment: MainAxisAlignment.start,
                 children: [
@@ -686,6 +964,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ),
                     ],
                   )),
+              ],
               const SizedBox(height: 30),
             ],
           ),
