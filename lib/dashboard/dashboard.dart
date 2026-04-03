@@ -498,14 +498,163 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // Placeholder — implemented in Task 11
   void _handleSavedSessionTap(SavedSession session, Map<String, dynamic> liveDevice) {
+    final sdCardPath = liveDevice['sdCardPath'] as String?;
     final ip = (liveDevice['ip'] ?? '').toString();
     final port = liveDevice['port'] as int? ?? 0;
+
+    if (sdCardPath != null && sdCardPath.isNotEmpty) {
+      _showStoragePicker(
+        session: session,
+        ip: ip,
+        port: port,
+        internalFree: liveDevice['freeSpace'] as double? ?? 0.0,
+        internalTotal: liveDevice['totalSpace'] as double? ?? 0.0,
+        sdFree: liveDevice['sdFreeSpace'] as double? ?? 0.0,
+        sdTotal: liveDevice['sdTotalSpace'] as double? ?? 0.0,
+        sdCardPath: sdCardPath,
+      );
+    } else {
+      _openFolderBrowser(ip: ip, port: port, dest: 'internal');
+    }
+  }
+
+  void _showStoragePicker({
+    required SavedSession session,
+    required String ip,
+    required int port,
+    required double internalFree,
+    required double internalTotal,
+    required double sdFree,
+    required double sdTotal,
+    required String sdCardPath,
+  }) {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Send to ${session.deviceName}',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            const Text('Choose destination storage:',
+                style: TextStyle(color: Colors.grey)),
+            const SizedBox(height: 12),
+            _storagePickerTile(
+              icon: Icons.phone_android,
+              label: 'Internal Storage',
+              freeGB: internalFree,
+              totalGB: internalTotal,
+              isLastUsed: !session.hasSDCard,
+              color: Colors.blue.shade700,
+              onTap: () {
+                Navigator.pop(ctx);
+                _openFolderBrowser(ip: ip, port: port, dest: 'internal');
+              },
+            ),
+            const SizedBox(height: 8),
+            _storagePickerTile(
+              icon: Icons.sd_card,
+              label: 'SD Card',
+              freeGB: sdFree,
+              totalGB: sdTotal,
+              isLastUsed: session.hasSDCard,
+              color: Colors.green.shade700,
+              onTap: () {
+                Navigator.pop(ctx);
+                _openFolderBrowser(ip: ip, port: port, dest: 'sdcard');
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _storagePickerTile({
+    required IconData icon,
+    required String label,
+    required double freeGB,
+    required double totalGB,
+    required bool isLastUsed,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    final fraction = totalGB > 0 ? (totalGB - freeGB) / totalGB : 0.0;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          border: Border.all(
+              color: isLastUsed ? color : Colors.grey.shade300,
+              width: isLastUsed ? 1.5 : 1),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: color),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(label,
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                      if (isLastUsed) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: color.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text('Last used',
+                              style: TextStyle(fontSize: 10, color: color)),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  LinearProgressIndicator(
+                    value: fraction.clamp(0.0, 1.0),
+                    backgroundColor: Colors.grey.shade200,
+                    color: color,
+                    minHeight: 4,
+                  ),
+                  const SizedBox(height: 2),
+                  Text('${freeGB.toStringAsFixed(1)} GB free',
+                      style:
+                          const TextStyle(fontSize: 11, color: Colors.grey)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: Colors.grey),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openFolderBrowser({
+    required String ip,
+    required int port,
+    required String dest,
+  }) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => FolderListPage(ip: ip, port: port),
+        builder: (_) => FolderListPage(ip: ip, port: port, dest: dest),
       ),
     );
   }
