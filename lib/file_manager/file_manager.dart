@@ -1,11 +1,39 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:dio/dio.dart';
+import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:mime/mime.dart';
 import 'package:uncloud_app/file_manager/file_manager_sub.dart';
 import 'package:uncloud_app/helper/helper.dart';
+
+// ── Semaphore for concurrency limiting ──────────────────────────────────────
+class _Semaphore {
+  final int maxCount;
+  int _count = 0;
+  final _queue = <Completer<void>>[];
+
+  _Semaphore(this.maxCount);
+
+  Future<void> acquire() async {
+    if (_count < maxCount) {
+      _count++;
+      return;
+    }
+    final c = Completer<void>();
+    _queue.add(c);
+    await c.future;
+  }
+
+  void release() {
+    if (_queue.isNotEmpty) {
+      _queue.removeAt(0).complete();
+    } else {
+      _count--;
+    }
+  }
+}
 
 class FolderListPage extends StatefulWidget {
   final String ip;
@@ -131,45 +159,120 @@ class _FolderListPageState extends State<FolderListPage> {
 
   Future<void> uploadFiles(String ip, int port, List<String> filePaths,
       {String? sub, String dest = 'internal'}) async {
-    // Build query string
-    final params = <String>[];
-    if (sub != null && sub.isNotEmpty) {
-      params.add('sub=${Uri.encodeComponent(sub)}');
-    }
-    if (dest == 'sdcard') params.add('dest=sdcard');
-    final query = params.isEmpty ? '' : '?${params.join('&')}';
-    final url = 'http://$ip:$port/upload$query';
+    if (filePaths.isEmpty) return;
+
+    final base = 'http://$ip:$port';
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 30)
+      ..idleTimeout = const Duration(minutes: 30);
+
+    ScaffoldMessengerState? messenger;
+    if (mounted) messenger = ScaffoldMessenger.of(context);
 
     try {
-      final dio = Dio();
-      final formData = FormData.fromMap({
-        'files': [
-          for (final path in filePaths)
-            await MultipartFile.fromFile(
-              path,
-              filename: path.split('/').last,
-            ),
-        ],
-      });
+      // ── Phase 1: announce all files, get session + tokens ──────────────
+      final fileEntries = <Map<String, dynamic>>[];
+      for (final path in filePaths) {
+        final name = path.split('/').last;
+        final size = await File(path).length();
+        final mime = lookupMimeType(path) ?? 'application/octet-stream';
+        final fileId = '${name.hashCode.abs()}_${size}_${DateTime.now().microsecondsSinceEpoch}';
+        fileEntries.add({'fileId': fileId, 'fileName': name, 'size': size, 'mimeType': mime});
+      }
 
-      final resp = await dio.post(
-        url,
-        data: formData,
-        options: Options(
-          sendTimeout: const Duration(minutes: 30),
-          receiveTimeout: const Duration(minutes: 30),
-        ),
-      );
+      final prepReq = await client.postUrl(Uri.parse('$base/prepare-upload'));
+      prepReq.headers.contentType = ContentType.json;
+      final prepBody = jsonEncode({'files': fileEntries, 'sub': sub ?? '', 'dest': dest});
+      prepReq.contentLength = utf8.encode(prepBody).length;
+      prepReq.write(prepBody);
+      final prepResp = await prepReq.close();
 
-      if (resp.statusCode == 200 && mounted) {
+      if (prepResp.statusCode == 409) {
+        messenger?.showSnackBar(const SnackBar(content: Text('Receiver is busy — try again shortly')));
+        return;
+      }
+      if (prepResp.statusCode != 200) {
+        messenger?.showSnackBar(SnackBar(content: Text('Upload rejected (${prepResp.statusCode})')));
+        return;
+      }
+
+      final prepJson = jsonDecode(await prepResp.transform(utf8.decoder).join()) as Map<String, dynamic>;
+      final sessionId = prepJson['sessionId'] as String;
+      final tokens = Map<String, String>.from(prepJson['tokens'] as Map);
+
+      // ── Phase 2: stream each file — max 3 concurrent ───────────────────
+      final sem = _Semaphore(3);
+      int done = 0;
+      final total = filePaths.length;
+
+      // Show persistent progress snackbar
+      ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? bar;
+      if (mounted) {
+        bar = messenger?.showSnackBar(SnackBar(
+          duration: const Duration(hours: 1),
+          content: StatefulBuilder(builder: (ctx, setSnack) {
+            return Row(children: [
+              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+              const SizedBox(width: 12),
+              Text('Uploading 0 / $total…'),
+            ]);
+          }),
+        ));
+      }
+
+      final futures = fileEntries.map((entry) async {
+        await sem.acquire();
+        try {
+          final fileId = entry['fileId'] as String;
+          final token = tokens[fileId]!;
+          final filePath = filePaths[fileEntries.indexOf(entry)];
+          final file = File(filePath);
+          final size = entry['size'] as int;
+          final mime = entry['mimeType'] as String;
+          final name = entry['fileName'] as String;
+
+          final uri = Uri.parse('$base/upload?sessionId=${Uri.encodeComponent(sessionId)}'
+              '&fileId=${Uri.encodeComponent(fileId)}&token=${Uri.encodeComponent(token)}');
+          final upReq = await client.postUrl(uri);
+          upReq.headers.contentType = ContentType.parse(mime);
+          upReq.headers.set('x-file-name', Uri.encodeComponent(name));
+          upReq.contentLength = size;
+
+          // Stream bytes from disk → socket. Zero RAM buffering.
+          await upReq.addStream(file.openRead());
+          final upResp = await upReq.close();
+          await upResp.drain<void>();
+
+          done++;
+          if (mounted) {
+            messenger?.clearSnackBars();
+            if (done < total) {
+              messenger?.showSnackBar(SnackBar(
+                duration: const Duration(hours: 1),
+                content: Text('Uploading $done / $total…'),
+              ));
+            }
+          }
+        } finally {
+          sem.release();
+        }
+      }).toList();
+
+      await Future.wait(futures);
+      bar?.close();
+
+      if (mounted) {
+        messenger?.clearSnackBars();
+        messenger?.showSnackBar(SnackBar(content: Text('$total file${total == 1 ? '' : 's'} uploaded')));
         _fetchFolderList();
       }
-    } on DioException catch (e) {
+    } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Upload failed: ${e.message}')),
-        );
+        messenger?.clearSnackBars();
+        messenger?.showSnackBar(SnackBar(content: Text('Upload failed: $e')));
       }
+    } finally {
+      client.close();
     }
   }
 

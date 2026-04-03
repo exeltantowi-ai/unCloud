@@ -14,12 +14,36 @@ import 'package:path/path.dart' as p;
 import 'package:uncloud_app/components/session.dart';
 import 'package:uncloud_app/helper/helper.dart';
 
+// ── Upload session state ────────────────────────────────────────────────────
+class _UploadSession {
+  final String sessionId;
+  final Map<String, String> tokens; // fileId → token
+  final String sub;
+  final String dest;
+  bool cancelled = false;
+
+  _UploadSession({
+    required this.sessionId,
+    required this.tokens,
+    required this.sub,
+    required this.dest,
+  });
+}
+
+// ── Simple unique-ID helper (no package needed) ──────────────────────────────
+String _newId() =>
+    DateTime.now().microsecondsSinceEpoch.toRadixString(36) +
+    (DateTime.now().hashCode ^ Object.hash(Object(), Object()))
+        .abs()
+        .toRadixString(36);
+
 class HttpServerHandler extends TaskHandler {
   HttpServer? _httpServer;
   late int _port;
   String _googleID = '';
   String _deviceId = '';
   String _sdCardPath = ''; // empty string means no SD card
+  final Map<String, _UploadSession> _sessions = {};
 
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
@@ -320,98 +344,126 @@ class HttpServerHandler extends TaskHandler {
           }
         }
 
-        // ───────────────────────────────
-        // 🔹 POST /upload?sub=Folder/Relatif
-        //    Terima multiple files (multipart/form-data)
-        // ───────────────────────────────
+        // ───────────────────────────────────────────────────────────────────
+        // 🔹 POST /prepare-upload
+        //    Phase 1: sender announces files, receiver issues session + tokens
+        // ───────────────────────────────────────────────────────────────────
+        if (req.method == 'POST' && path == '/prepare-upload') {
+          final bodyStr = await utf8.decoder.bind(req).join();
+          Map<String, dynamic> body;
+          try {
+            body = jsonDecode(bodyStr) as Map<String, dynamic>;
+          } catch (_) {
+            _json(req, {'error': 'Invalid JSON'}, status: 400);
+            continue;
+          }
+
+          // Reject if a session is already in progress
+          final active = _sessions.values.where((s) => !s.cancelled);
+          if (active.isNotEmpty) {
+            _json(req, {'error': 'Receiver busy'}, status: 409);
+            continue;
+          }
+
+          final files = (body['files'] as List?)
+              ?.map((e) => e as Map<String, dynamic>)
+              .toList() ?? [];
+          if (files.isEmpty) {
+            _json(req, {'error': 'No files declared'}, status: 400);
+            continue;
+          }
+
+          final sub = (body['sub'] as String?) ?? '';
+          final dest = (body['dest'] as String?) ?? 'internal';
+          final sessionId = _newId();
+          final tokens = <String, String>{};
+          for (final f in files) {
+            final fileId = f['fileId'] as String? ?? _newId();
+            tokens[fileId] = _newId();
+          }
+
+          _sessions[sessionId] = _UploadSession(
+            sessionId: sessionId,
+            tokens: tokens,
+            sub: sub,
+            dest: dest,
+          );
+
+          _json(req, {'sessionId': sessionId, 'tokens': tokens});
+          continue;
+        }
+
+        // ───────────────────────────────────────────────────────────────────
+        // 🔹 POST /upload?sessionId=&fileId=&token=
+        //    Phase 2: raw binary body, one request per file — zero RAM buffer
+        // ───────────────────────────────────────────────────────────────────
         if (req.method == 'POST' && path == '/upload') {
-          final ct = req.headers.contentType;
-          if (ct == null || ct.mimeType != 'multipart/form-data') {
-            _json(req, {'error': 'Content-Type must be multipart/form-data'},
-                status: 400);
-            await req.response.close();
+          final qp = req.uri.queryParameters;
+          final sessionId = qp['sessionId'] ?? '';
+          final fileId = qp['fileId'] ?? '';
+          final token = qp['token'] ?? '';
+
+          final session = _sessions[sessionId];
+          if (session == null || session.cancelled) {
+            _json(req, {'error': 'Invalid or expired session'}, status: 403);
             continue;
           }
-          final boundary = ct.parameters['boundary'];
-          if (boundary == null || boundary.isEmpty) {
-            _json(req, {'error': 'Missing multipart boundary'}, status: 400);
-
-            await req.response.close();
+          if (session.tokens[fileId] != token) {
+            _json(req, {'error': 'Invalid token'}, status: 403);
             continue;
           }
 
-          // Subfolder relatif di bawah Uncloud (opsional)
-          final sub = req.uri.queryParameters['sub'] ?? '';
-          final dest = req.uri.queryParameters['dest'] ?? 'internal';
-
-          // Choose base: internal storage or SD card
+          // Resolve destination directory
           final String activeBase;
-          if (dest == 'sdcard' && _sdCardPath.isNotEmpty) {
+          if (session.dest == 'sdcard' && _sdCardPath.isNotEmpty) {
             activeBase = p.normalize(_sdCardPath);
           } else {
             activeBase = p.normalize(uncloudBase.absolute.path);
           }
-
-          final destDirPath =
-              sub.isEmpty ? activeBase : p.normalize(p.join(activeBase, sub));
-
-          // Cegah path traversal — must stay within chosen base
+          final destDirPath = session.sub.isEmpty
+              ? activeBase
+              : p.normalize(p.join(activeBase, session.sub));
           if (!destDirPath.startsWith(activeBase)) {
             _json(req, {'error': 'Invalid sub path'}, status: 400);
-            await req.response.close();
+            continue;
+          }
+          await Directory(destDirPath).create(recursive: true);
+
+          // Sanitise filename from Content-Disposition or fileId
+          var filename = req.headers.value('x-file-name') ?? fileId;
+          filename = filename.split('\\').last.split('/').last;
+          if (filename.isEmpty) filename = fileId;
+
+          final outPath = p.normalize(p.join(destDirPath, filename));
+          if (!outPath.startsWith(activeBase)) {
+            _json(req, {'error': 'Invalid filename'}, status: 400);
             continue;
           }
 
-          final destDir = Directory(destDirPath);
-          await destDir.create(recursive: true);
+          // Stream bytes directly from request to disk — never buffered in RAM
+          final sink = File(outPath).openWrite();
+          await sink.addStream(req);
+          await sink.close();
 
-          // Parse multipart parts — stream chunk-by-chunk, never buffer entire file
-          final transformer = MimeMultipartTransformer(boundary);
+          // Remove token so it can't be reused
+          session.tokens.remove(fileId);
+          if (session.tokens.isEmpty) _sessions.remove(sessionId);
 
-          final saved = <Map<String, dynamic>>[];
-          await for (final part in transformer.bind(req)) {
-            final cd = part.headers['content-disposition'] ?? '';
-            final match = RegExp(r'filename="([^"]*)"').firstMatch(cd);
-            if (match == null) {
-              // Bukan file (mungkin field teks) — drain dan lanjut
-              await part.drain();
-              await req.response.close();
-              continue;
-            }
+          _json(req, {'status': 'ok'});
+          continue;
+        }
 
-            // Amankan nama file (hapus folder prefix)
-            var filename = match.group(1)!.trim();
-            filename = filename.split('\\').last.split('/').last;
-            if (filename.isEmpty) {
-              await part.drain();
-              await req.response.close();
-              continue;
-            }
-
-            final outPath = p.normalize(p.join(destDir.path, filename));
-            if (!outPath.startsWith(activeBase)) {
-              await part.drain();
-              await req.response.close();
-              continue;
-            }
-
-            final file = File(outPath);
-            final sink = file.openWrite();
-            await part.pipe(sink);
-            await sink.close();
-
-            final stat = await file.stat();
-            saved.add({
-              'name': p.basename(outPath),
-              'path': outPath,
-              'size': stat.size,
-              'modified': stat.modified.toIso8601String(),
-              'type': 'file',
-            });
+        // ───────────────────────────────────────────────────────────────────
+        // 🔹 POST /cancel?sessionId=
+        // ───────────────────────────────────────────────────────────────────
+        if (req.method == 'POST' && path == '/cancel') {
+          final sessionId = req.uri.queryParameters['sessionId'] ?? '';
+          final session = _sessions[sessionId];
+          if (session != null) {
+            session.cancelled = true;
+            _sessions.remove(sessionId);
           }
-
-          _json(req, {'status': 'ok', 'saved': saved}, status: 200);
-          await req.response.close();
+          _json(req, {'status': 'cancelled'});
           continue;
         }
 
