@@ -7,13 +7,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:uncloud_app/background/foreground_helper.dart';
 import 'package:uncloud_app/components/session.dart';
-import 'package:uncloud_app/components/shared.dart';
 import 'package:uncloud_app/file_manager/file_manager.dart';
 import 'package:uncloud_app/helper/helper.dart';
-import 'package:uncloud_app/model/dashboard_connection.dart';
 import 'package:uncloud_app/login/login.dart';
-import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:http/http.dart' as http;
+import 'package:uncloud_app/services/discovery_service.dart';
+import 'package:uncloud_app/services/sync_service.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -32,72 +31,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int selectedIndex = 1;
   String imei = '';
   List<Map<String, dynamic>> storagedevices = [];
-  String token = ""; // pastikan key sesuai
-  WebSocketChannel? channel;
-  bool _isReconnecting = false;
-  int _retryAttempt = 0;
 
   void bindData() async {
     userName = await Preference.getUserName();
     email = await Preference.getEmail();
-    token = await Preference.getToken();
     ipAddress = await getLocalIpAddress();
     loadStorage();
+    final wasServing = await Preference.getIsServerMode();
+    if (wasServing) {
+      final lastPort = await Preference.getLastServerPort();
+      await generateLocalConnection(lastPort);
+    }
     setState(() {});
   }
 
-  void _retryReconnect() async {
-    if (_isReconnecting) return;
-
-    _isReconnecting = true;
-    _retryAttempt++;
-
-    final delay = Duration(seconds: (_retryAttempt > 5) ? 5 : _retryAttempt);
-
-    await Future.delayed(delay);
-
-    _isReconnecting = false;
-    _connectWebSocket();
-  }
-
-  void _connectWebSocket() async {
-    if (await isExpired(token)) {
-      Preference.setPreferenceLogin("", "", "", "", "");
-
-      if (!context.mounted) return;
-      Navigator.pushReplacement(
-          context, MaterialPageRoute(builder: (_) => const LoginScreen()));
-      return;
-    }
-    channel = WebSocketChannel.connect(Uri.parse(await wsUrl()));
-
-    // Optional: listen messages
-    channel!.stream.listen((message) {
-      final data = jsonDecode(message);
-      final operation = data['operation'];
-
-      if (operation == 'INSERT') {
-        // insert ke storageDevices
-        storagedevices.add({
-          'id': data['id'],
-          'ip': data['ip_server'],
-          'port': data['port'],
-          'deviceName': data['device_name'],
-        });
-      } else if (operation == 'DELETE') {
-        // hapus berdasarkan id
-        final id = data['id'];
-
-        storagedevices.removeWhere((item) => item['id'] == id);
-      }
-
-      setState(() {}); // Refresh UI
-    }, onDone: () {
-      _retryReconnect();
-    }, onError: (error) {
-      _retryReconnect();
-    });
-  }
 
   Future<void> reconnect() async {
     if (storagedevices.isEmpty) return;
@@ -107,7 +54,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final ip = d['ip'];
         final imeiAddress = d['imei'];
         final port = d['port'];
-        final googleID = getGoogleId(await Preference.getToken());
+        final googleID = await Preference.getGoogleID();
+        final wasDisconnected = d['disconnect'] == true;
 
         if (imei == imeiAddress) {
           selectedIndex = 0;
@@ -138,6 +86,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
             d['disconnect'] = false;
             d['lastSeen'] = DateTime.now().toIso8601String();
             if (info != null) d['info'] = info;
+
+            // Trigger auto-sync when device comes back online
+            if (wasDisconnected && imei != imeiAddress) {
+              SyncService.syncDevice(device: d);
+            }
 
             return;
           } else {
@@ -175,10 +128,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // 2) service jalan tapi HTTP server tidak respon -> restart ringan
     final alive = await isServerAlive(port);
     if (!alive) {
-      // kalau ada API stop, pakai ini:
-      // await ForegroundHelper.stopServerService();
-      // await Future.delayed(const Duration(milliseconds: 300));
-      await ForegroundHelper.startServerService(port: port);
+      final googleID = await Preference.getGoogleID();
+      await ForegroundHelper.startServerService(port: port, googleID: googleID);
     }
   }
 
@@ -224,181 +175,65 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
-    if (channel != null) {
-      channel!.sink.close();
-    }
     _checkClientTimer?.cancel();
+    DiscoveryService.stopDiscovery();
     super.dispose();
   }
 
   Future<void> generateLocalConnection(int port) async {
-    if (await isExpired(token)) {
-      Preference.setPreferenceLogin("", "", "", "", "");
-
-      if (!context.mounted) return;
-      Navigator.pushReplacement(
-          context, MaterialPageRoute(builder: (_) => const LoginScreen()));
-      return;
-    }
-
     await ForegroundHelper.init();
 
     if (port == 0) {
       port = await getAvailablePort();
     }
 
-    await ForegroundHelper.startServerService(port: port);
+    final googleID = await Preference.getGoogleID();
+    await ForegroundHelper.startServerService(port: port, googleID: googleID);
+    await Preference.setServerMode(true, port: port);
+    await DiscoveryService.advertise(port: port, deviceName: deviceName, deviceId: imei);
 
-    var ipdAddress = await getLocalIpAddress();
-    DashboardConnection reqDashboard = DashboardConnection(
-        id: 0,
-        ipServer: ipdAddress!,
-        port: port,
-        imei: imei,
-        deviceName: deviceName,
-        createdDate: "",
-        updatedDate: null,
-        userID: "");
-    DashboardConnection.deleteDashboardConnection(reqDashboard)
-        .then((resultMessage) {
-      if (resultMessage == "") {
-        DashboardConnection.createDashboardConnection(reqDashboard)
-            .then((result) async {
-          if (result == "") {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Connection Berhasil dibuat')),
-            );
-            reconnect();
-          } else {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Connection gagal')),
-            );
-            await FlutterForegroundTask.stopService();
-          }
-        });
-      }
-    });
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Connection Berhasil dibuat')),
+    );
+    reconnect();
   }
 
   Future<void> stopService() async {
-    if (await isExpired(token)) {
-      Preference.setPreferenceLogin("", "", "", "", "");
-
-      if (!context.mounted) return;
-      Navigator.pushReplacement(
-          context, MaterialPageRoute(builder: (_) => const LoginScreen()));
-      return;
-    }
-
-    DashboardConnection reqDashboard = DashboardConnection(
-        id: 0,
-        ipServer: "",
-        port: 0,
-        imei: imei,
-        deviceName: deviceName,
-        createdDate: "",
-        updatedDate: null,
-        userID: "");
-    DashboardConnection.deleteDashboardConnection(reqDashboard)
-        .then((result) async {
-      if (result == "") {
-        await FlutterForegroundTask.stopService();
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Connection Berhasil ditutup')),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Gagal menutup connection')),
-        );
-      }
-    });
+    await Preference.setServerMode(false);
+    DiscoveryService.stopAdvertising();
+    await FlutterForegroundTask.stopService();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Connection Berhasil ditutup')),
+    );
   }
 
   Future<void> loadStorage() async {
-    if (await isExpired(token)) {
-      Preference.setPreferenceLogin("", "", "", "", "");
-
-      if (!context.mounted) return;
-      Navigator.pushReplacement(
-          context, MaterialPageRoute(builder: (_) => const LoginScreen()));
-      return;
+    // Show cached device list immediately
+    final cached = await Preference.getStorageConnection();
+    if (cached.isNotEmpty && mounted) {
+      setState(() {
+        storagedevices = cached;
+      });
     }
 
-    final data = await DashboardConnection.getDashboardConnection();
-
-    // cek koneksi semua device paralel
-    final List<Map<String, dynamic>> checked = await Future.wait(
-      data.map((d) async {
-        final ip = d.ipServer;
-        final imeiAddress = d.imei;
-        final port = d.port;
-        final googleID = getGoogleId(await Preference.getToken());
-
-        if (imei == imeiAddress) {
-          selectedIndex = 0;
-        }
-
-        final uri = Uri.parse('http://$ip:$port/ping?sub=$googleID');
-        try {
-          final res = await http.get(uri).timeout(const Duration(seconds: 10));
-          if (res.statusCode == 200) {
-            Map<String, dynamic>? info;
-            double? freeSpace = 0.0;
-            double? totalSpace = 0.0;
-            try {
-              final body = res.body.trim();
-              if (body.isNotEmpty && body.startsWith('{')) {
-                info = jsonDecode(body) as Map<String, dynamic>;
-
-                freeSpace = (info['freeSpace'] as num?)?.toDouble();
-                totalSpace = (info['totalSpace'] as num?)?.toDouble();
-              }
-            } catch (_) {/* ignore parse error */}
-
-            return {
-              'id': d.id,
-              'ip': d.ipServer,
-              'freeSpace': freeSpace,
-              'totalSpace': totalSpace,
-              'port': d.port,
-              'imei': d.imei,
-              'deviceName': d.deviceName,
-              'status': 'connected',
-              'disconnect': false,
-              'lastSeen': DateTime.now().toIso8601String(),
-              if (info != null) 'info': info, // opsional simpan info /ping
-            };
-          } else {
-            if (imei == imeiAddress) {
-              generateLocalConnection(port);
-            }
-          }
-        } catch (_) {
-          // timeout / network error jatuh ke bawah
-        }
-
-        // gagal -> tandai disconnect
-        return {
-          'id': d.id,
-          'ip': d.ipServer,
-          'freeSpace': 0.0,
-          'totalSpace': 0.0,
-          'port': d.port,
-          'imei': d.imei,
-          'deviceName': d.deviceName,
-          'status': 'disconnected',
-          'disconnect': true,
-          'lastSeen': DateTime.now().toIso8601String(),
-        };
-      }),
-    );
-
-    if (!mounted) return;
-    setState(() {
-      storagedevices = checked;
-
-      _connectWebSocket();
+    // Merge mDNS-discovered devices (LAN-only, no cloud needed)
+    DiscoveryService.discover().listen((discovered) {
+      if (!mounted) return;
+      final host = discovered['host'] as String;
+      final alreadyKnown = storagedevices.any((d) => d['ip'] == host);
+      if (!alreadyKnown) {
+        setState(() {
+          storagedevices.add({
+            'ip': host,
+            'port': discovered['port'],
+            'deviceName': discovered['deviceName'],
+            'status': 'connected',
+            'disconnect': false,
+          });
+        });
+      }
     });
   }
 
