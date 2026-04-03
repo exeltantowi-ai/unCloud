@@ -12,6 +12,10 @@ import 'package:uncloud_app/helper/helper.dart';
 import 'package:uncloud_app/login/login.dart';
 import 'package:http/http.dart' as http;
 import 'package:uncloud_app/services/discovery_service.dart';
+import 'package:uncloud_app/services/storage_info_service.dart';
+import 'package:uncloud_app/services/saved_session_service.dart';
+import 'package:uncloud_app/model/saved_session.dart';
+import 'package:uncloud_app/model/storage_info.dart';
 import 'package:uncloud_app/services/sync_service.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -76,8 +80,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 final freeSpace = (info['freeSpace'] as num?)?.toDouble();
                 final totalSpace = (info['totalSpace'] as num?)?.toDouble();
 
-                d['freeSpace'] = freeSpace;
-                d['totalSpace'] = totalSpace;
+                d['freeSpace'] = freeSpace ?? 0.0;
+                d['totalSpace'] = totalSpace ?? 0.0;
               }
             } catch (_) {}
 
@@ -188,7 +192,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
 
     final googleID = await Preference.getGoogleID();
-    await ForegroundHelper.startServerService(port: port, googleID: googleID);
+    await StorageInfoService.ensureFolders();
+    final sdCardPath = await StorageInfoService.getSDCardPath() ?? '';
+    await ForegroundHelper.startServerService(
+      port: port,
+      googleID: googleID,
+      sdCardPath: sdCardPath,
+      deviceId: imei,
+    );
     await Preference.setServerMode(true, port: port);
     await DiscoveryService.advertise(port: port, deviceName: deviceName, deviceId: imei);
 
@@ -229,8 +240,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             'ip': host,
             'port': discovered['port'],
             'deviceName': discovered['deviceName'],
+            'deviceId': discovered['deviceId'] ?? '',
             'status': 'connected',
             'disconnect': false,
+            'freeSpace': 0.0,
+            'totalSpace': 0.0,
+            'sdCardPath': null,
           });
         });
       }
@@ -570,10 +585,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                           )
                                         ],
                                       ),
-                                      isConnected
+                                      isConnected && (d['totalSpace'] as double? ?? 0.0) > 0
                                           ? StorageBar(
-                                              freeSpace: d['freeSpace'],
-                                              totalSpace: d['totalSpace'],
+                                              freeSpace: d['freeSpace'] as double? ?? 0.0,
+                                              totalSpace: d['totalSpace'] as double? ?? 0.0,
                                             )
                                           : const SizedBox()
                                     ],
