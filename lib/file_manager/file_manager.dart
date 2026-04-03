@@ -164,7 +164,10 @@ class _FolderListPageState extends State<FolderListPage> {
     final base = 'http://$ip:$port';
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 30)
-      ..idleTimeout = const Duration(minutes: 30);
+      // idleTimeout must be Duration.zero (disabled) for large file uploads.
+      // The default 15s idle timeout fires mid-stream on slow connections and
+      // kills the transfer. LocalSend disables it for the same reason.
+      ..idleTimeout = Duration.zero;
 
     ScaffoldMessengerState? messenger;
     if (mounted) messenger = ScaffoldMessenger.of(context);

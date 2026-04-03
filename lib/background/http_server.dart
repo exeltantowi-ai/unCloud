@@ -93,10 +93,16 @@ class HttpServerHandler extends TaskHandler {
 
   Future<void> _handleRequests() async {
     if (_httpServer == null) return;
-
+    // Accept requests concurrently — each request is dispatched as its own async task.
+    // Critical for large uploads: the accept loop must not block on individual requests.
     await for (final req in _httpServer!) {
-      try {
-        _addCors(req);
+      unawaited(_handleOneRequest(req));
+    }
+  }
+
+  Future<void> _handleOneRequest(HttpRequest req) async {
+    try {
+      _addCors(req);
         final path = req.uri.path;
 
         // ───────────────────────────────
@@ -105,7 +111,7 @@ class HttpServerHandler extends TaskHandler {
         if (req.method == 'OPTIONS') {
           req.response.statusCode = HttpStatus.noContent;
           await req.response.close();
-          continue;
+          return;
         }
 
         // ───────────────────────────────
@@ -117,7 +123,7 @@ class HttpServerHandler extends TaskHandler {
           var googleIDConnect = qp['sub'] ?? '';
           if (_googleID.isNotEmpty && _googleID != googleIDConnect) {
             _json(req, {'error': 'Invalid Email'}, status: 403);
-            continue;
+            return;
           }
 
           await FlutterForegroundTask.saveData(
@@ -140,7 +146,7 @@ class HttpServerHandler extends TaskHandler {
           info['sdFreeSpace'] = null;
           info['sdTotalSpace'] = null;
           _json(req, info);
-          continue;
+          return;
         }
 
         // ───────────────────────────────
@@ -149,7 +155,7 @@ class HttpServerHandler extends TaskHandler {
         if (req.method == 'GET' && path == '/folders') {
           final items = await _listTopLevelFolders();
           _json(req, items);
-          continue;
+          return;
         }
 
         // ───────────────────────────────
@@ -159,7 +165,7 @@ class HttpServerHandler extends TaskHandler {
           final qp = req.uri.queryParameters;
           final items = await _listSubLevelFolders(qp['sub'] ?? '');
           _json(req, items);
-          continue;
+          return;
         }
 
         // ───────────────────────────────
@@ -173,7 +179,7 @@ class HttpServerHandler extends TaskHandler {
             data = jsonDecode(bodyStr) as Map<String, dynamic>;
           } catch (_) {
             _json(req, {'error': 'Invalid JSON'}, status: 400);
-            continue;
+            return;
           }
 
           // Tambahkan metadata
@@ -193,7 +199,7 @@ class HttpServerHandler extends TaskHandler {
           }, "Client_Connection");
 
           _json(req, {'status': 'ok', 'message': 'Client info saved'});
-          continue;
+          return;
         }
 
         // ───────────────────────────────
@@ -205,14 +211,14 @@ class HttpServerHandler extends TaskHandler {
 
           if (pathParam == null || pathParam.isEmpty) {
             _json(req, {'error': 'Missing query parameter: path'}, status: 400);
-            continue;
+            return;
           }
 
           final file = await resolveUnderUncloud(pathParam);
           if (file == null) {
             _json(req, {'error': 'File not found or invalid path'},
                 status: 404);
-            continue;
+            return;
           }
 
           final mime = lookupMimeType(file.path) ?? 'application/octet-stream';
@@ -222,7 +228,7 @@ class HttpServerHandler extends TaskHandler {
             ..headers.contentType = ContentType.parse(mime);
           await req.response.addStream(file.openRead());
           await req.response.close();
-          continue;
+          return;
         }
 
         // ───────────────────────────────
@@ -236,7 +242,7 @@ class HttpServerHandler extends TaskHandler {
 
           if (pathParam == null || pathParam.isEmpty) {
             _json(req, {'error': 'Missing path'}, status: 400);
-            continue;
+            return;
           }
 
           final decoded = Uri.decodeComponent(pathParam);
@@ -246,14 +252,14 @@ class HttpServerHandler extends TaskHandler {
 
           if (!await file.exists()) {
             _json(req, {'error': 'File not found'}, status: 404);
-            continue;
+            return;
           }
 
           final bytes = await file.readAsBytes();
           final img = decodeImage(bytes);
           if (img == null) {
             _json(req, {'error': 'Invalid image'}, status: 415);
-            continue;
+            return;
           }
 
           final thumb =
@@ -266,7 +272,7 @@ class HttpServerHandler extends TaskHandler {
             ..headers.contentType = ContentType('image', 'jpeg')
             ..add(out);
           await req.response.close();
-          continue;
+          return;
         }
 
         // ───────────────────────────────
@@ -282,7 +288,7 @@ class HttpServerHandler extends TaskHandler {
             _json(req, {'error': 'Invalid JSON'}, status: 400);
 
             await req.response.close();
-            continue;
+            return;
           }
 
           final fullPath = (data['fullPath'] as String?)?.trim();
@@ -296,7 +302,7 @@ class HttpServerHandler extends TaskHandler {
                 status: 400);
 
             await req.response.close();
-            continue;
+            return;
           }
 
           final targetDir = await resolveUnderUncloudDir(targetRelPath);
@@ -304,7 +310,7 @@ class HttpServerHandler extends TaskHandler {
             _json(req, {'error': 'Invalid target path'}, status: 400);
 
             await req.response.close();
-            continue;
+            return;
           }
 
           if (await targetDir.exists()) {
@@ -317,7 +323,7 @@ class HttpServerHandler extends TaskHandler {
                 },
                 status: 409);
             await req.response.close();
-            continue;
+            return;
           }
 
           try {
@@ -334,13 +340,13 @@ class HttpServerHandler extends TaskHandler {
                 },
                 status: 201);
             await req.response.close();
-            continue;
+            return;
           } catch (e) {
             _json(req,
                 {'error': 'Failed to create folder', 'message': e.toString()},
                 status: 500);
             await req.response.close();
-            continue;
+            return;
           }
         }
 
@@ -355,14 +361,14 @@ class HttpServerHandler extends TaskHandler {
             body = jsonDecode(bodyStr) as Map<String, dynamic>;
           } catch (_) {
             _json(req, {'error': 'Invalid JSON'}, status: 400);
-            continue;
+            return;
           }
 
           // Reject if a session is already in progress
           final active = _sessions.values.where((s) => !s.cancelled);
           if (active.isNotEmpty) {
             _json(req, {'error': 'Receiver busy'}, status: 409);
-            continue;
+            return;
           }
 
           final files = (body['files'] as List?)
@@ -370,7 +376,7 @@ class HttpServerHandler extends TaskHandler {
               .toList() ?? [];
           if (files.isEmpty) {
             _json(req, {'error': 'No files declared'}, status: 400);
-            continue;
+            return;
           }
 
           final sub = (body['sub'] as String?) ?? '';
@@ -390,7 +396,7 @@ class HttpServerHandler extends TaskHandler {
           );
 
           _json(req, {'sessionId': sessionId, 'tokens': tokens});
-          continue;
+          return;
         }
 
         // ───────────────────────────────────────────────────────────────────
@@ -406,11 +412,11 @@ class HttpServerHandler extends TaskHandler {
           final session = _sessions[sessionId];
           if (session == null || session.cancelled) {
             _json(req, {'error': 'Invalid or expired session'}, status: 403);
-            continue;
+            return;
           }
           if (session.tokens[fileId] != token) {
             _json(req, {'error': 'Invalid token'}, status: 403);
-            continue;
+            return;
           }
 
           // Resolve destination directory
@@ -425,7 +431,7 @@ class HttpServerHandler extends TaskHandler {
               : p.normalize(p.join(activeBase, session.sub));
           if (!destDirPath.startsWith(activeBase)) {
             _json(req, {'error': 'Invalid sub path'}, status: 400);
-            continue;
+            return;
           }
           await Directory(destDirPath).create(recursive: true);
 
@@ -437,12 +443,26 @@ class HttpServerHandler extends TaskHandler {
           final outPath = p.normalize(p.join(destDirPath, filename));
           if (!outPath.startsWith(activeBase)) {
             _json(req, {'error': 'Invalid filename'}, status: 400);
-            continue;
+            return;
           }
 
-          // Stream bytes directly from request to disk — never buffered in RAM
+          // Stream bytes directly from request to disk — never buffered in RAM.
+          // Manual loop with periodic flush prevents write-queue bloat on fast WiFi
+          // (same pattern as LocalSend: flush every 10 MB to let TCP flow-control
+          //  throttle the sender instead of accumulating unbounded in-memory buffers).
           final sink = File(outPath).openWrite();
-          await sink.addStream(req);
+          int savedBytes = 0;
+          int lastFlushedBytes = 0;
+          const flushInterval = 10 * 1024 * 1024; // 10 MB
+          await for (final chunk in req) {
+            sink.add(chunk);
+            savedBytes += chunk.length;
+            if (savedBytes - lastFlushedBytes >= flushInterval) {
+              await sink.flush();
+              lastFlushedBytes = savedBytes;
+            }
+          }
+          await sink.flush();
           await sink.close();
 
           // Remove token so it can't be reused
@@ -450,7 +470,7 @@ class HttpServerHandler extends TaskHandler {
           if (session.tokens.isEmpty) _sessions.remove(sessionId);
 
           _json(req, {'status': 'ok'});
-          continue;
+          return;
         }
 
         // ───────────────────────────────────────────────────────────────────
@@ -464,7 +484,7 @@ class HttpServerHandler extends TaskHandler {
             _sessions.remove(sessionId);
           }
           _json(req, {'status': 'cancelled'});
-          continue;
+          return;
         }
 
         // ───────────────────────────────
@@ -477,7 +497,7 @@ class HttpServerHandler extends TaskHandler {
             req.response.statusCode = HttpStatus.badRequest;
             req.response.write('Missing path');
             await req.response.close();
-            continue;
+            return;
           }
 
           final file = File(filePath);
@@ -485,7 +505,7 @@ class HttpServerHandler extends TaskHandler {
             req.response.statusCode = HttpStatus.notFound;
             req.response.write('File not found');
             await req.response.close();
-            continue;
+            return;
           }
 
           // 🔹 deteksi mime type biar bisa dibuka sesuai format
@@ -494,7 +514,7 @@ class HttpServerHandler extends TaskHandler {
           req.response.headers.contentType = ContentType.parse(mimeType);
           await req.response.addStream(file.openRead());
           await req.response.close();
-          continue;
+          return;
         }
 
         // ───────────────────────────────
@@ -508,7 +528,6 @@ class HttpServerHandler extends TaskHandler {
           status: 500,
         );
       }
-    }
   }
 
   void _addCors(HttpRequest req) {
