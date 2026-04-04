@@ -1,12 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_foreground_task/flutter_foreground_task.dart';
-import 'package:uncloud_app/background/foreground_helper.dart';
 import 'package:uncloud_app/components/session.dart';
+import 'package:uncloud_app/platform/platform_service_factory.dart';
 import 'package:uncloud_app/presentation/file_manager/file_manager.dart';
 import 'package:uncloud_app/helper/helper.dart';
 import 'package:uncloud_app/presentation/login/login.dart';
@@ -139,47 +136,58 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() {});
   }
 
+  /// Ensures the background HTTP server is running on the given [port].
+  ///
+  /// Starts the server if not running. If it is running but the HTTP endpoint
+  /// is not responding, performs a lightweight restart. Delegates to
+  /// [PlatformServiceFactory] so the mechanism is platform-specific.
   Future<void> ensureServerRunning(int port) async {
-    port = port;
-
-    // 1) kalau service tidak jalan, start
-    final running = await FlutterForegroundTask.isRunningService;
-    if (running != true) {
-      await ForegroundHelper.init();
-      await ForegroundHelper.startServerService(port: port);
+    final svc = PlatformServiceFactory.instance;
+    final running = await svc.isServerRunning();
+    if (!running) {
+      final googleID = await Preference.getGoogleID();
+      final sdCardPath = await StorageInfoService.getSDCardPath() ?? '';
+      await svc.startBackgroundServer(
+        port: port,
+        googleID: googleID,
+        sdCardPath: sdCardPath,
+        deviceId: imei,
+      );
       return;
     }
 
-    // 2) service jalan tapi HTTP server tidak respon -> restart ringan
+    // Service is running but HTTP endpoint may be unresponsive — light restart
     final alive = await isServerAlive(port);
     if (!alive) {
       final googleID = await Preference.getGoogleID();
-      await ForegroundHelper.startServerService(port: port, googleID: googleID);
+      final sdCardPath = await StorageInfoService.getSDCardPath() ?? '';
+      await svc.startBackgroundServer(
+        port: port,
+        googleID: googleID,
+        sdCardPath: sdCardPath,
+        deviceId: imei,
+      );
     }
   }
 
+  /// Fetches device name and ID from the platform service.
+  ///
+  /// Sets [deviceName] and [imei] state fields. [imei] is used as the deviceId
+  /// in UDP discovery packets and saved session keys. Triggers a UI rebuild via
+  /// setState so the dashboard header reflects the actual device name.
   Future<void> getDeviceName() async {
-    final deviceInfo = DeviceInfoPlugin();
-    String name = 'Unknown';
-
     try {
-      if (Platform.isAndroid) {
-        final androidInfo = await deviceInfo.androidInfo;
-        // Aman walau null
-        name = androidInfo.device;
-        imei = androidInfo.id;
-      } else {
-        name = 'Unsupported platform';
+      final svc = PlatformServiceFactory.instance;
+      final name = await svc.getDeviceName();
+      final id = await svc.getDeviceId();
+      if (mounted) {
+        setState(() {
+          deviceName = name;
+          imei = id;
+        });
       }
-    } catch (e) {
-      // Print error untuk debug
-      name = 'Failed to get device info';
-    }
-
-    if (mounted) {
-      setState(() {
-        deviceName = name;
-      });
+    } catch (_) {
+      if (mounted) setState(() => deviceName = 'Unknown Device');
     }
   }
 
@@ -205,9 +213,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     super.dispose();
   }
 
+  /// Starts the local NAS server and enters Receiving mode.
+  ///
+  /// Picks a random available port if [port] is 0. Stops UDP discovery listener
+  /// (Receiving mode does not scan for peers), ensures storage folders exist,
+  /// starts the background server via [PlatformServiceFactory], saves server mode
+  /// state, and begins UDP advertising so other devices can discover this one.
   Future<void> generateLocalConnection(int port) async {
-    await ForegroundHelper.init();
-
     if (port == 0) {
       port = await getAvailablePort();
     }
@@ -218,7 +230,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final googleID = await Preference.getGoogleID();
     await StorageInfoService.ensureFolders();
     final sdCardPath = await StorageInfoService.getSDCardPath() ?? '';
-    await ForegroundHelper.startServerService(
+    await PlatformServiceFactory.instance.startBackgroundServer(
       port: port,
       googleID: googleID,
       sdCardPath: sdCardPath,
@@ -233,10 +245,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  /// Stops the background server and exits Receiving mode.
+  ///
+  /// Clears server mode preference, stops UDP advertising, and delegates server
+  /// teardown to [PlatformServiceFactory].
   Future<void> stopService() async {
     await Preference.setServerMode(false);
     DiscoveryService.stopAdvertising();
-    await FlutterForegroundTask.stopService();
+    await PlatformServiceFactory.instance.stopBackgroundServer();
     // Fix 1: clear stale device list so reconnect() doesn't operate on ghost entries
     // Fix 3: stop UDP discovery listener — not needed while in Receiving mode
     DiscoveryService.stopDiscovery();

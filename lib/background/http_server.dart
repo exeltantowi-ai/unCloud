@@ -13,6 +13,7 @@ import 'package:mime/mime.dart';
 import 'package:path/path.dart' as p;
 import 'package:uncloud_app/components/session.dart';
 import 'package:uncloud_app/helper/helper.dart';
+import 'package:uncloud_app/platform/platform_service_factory.dart';
 
 // ── Upload session state ────────────────────────────────────────────────────
 class _UploadSession {
@@ -256,9 +257,11 @@ class HttpServerHandler extends TaskHandler {
           }
 
           final decoded = Uri.decodeComponent(pathParam);
+          final basePath =
+              await PlatformServiceFactory.instance.getStorageBasePath();
           final file = decoded.startsWith('/storage/')
               ? File(decoded)
-              : File('/storage/emulated/0/Uncloud/$decoded');
+              : File('$basePath/$decoded');
 
           if (!await file.exists()) {
             _json(req, {'error': 'File not found'}, status: 404);

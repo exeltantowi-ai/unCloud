@@ -1,20 +1,30 @@
 import 'dart:io';
 import 'dart:math';
 
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:uncloud_app/components/constant.dart';
 import 'package:uncloud_app/components/session.dart';
 import 'package:uncloud_app/main.dart';
+import 'package:uncloud_app/platform/platform_service_factory.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
-final Directory uncloudBase = Directory('/storage/emulated/0/Uncloud');
+/// Lazily-resolved unCloud base directory for the current platform.
+/// Used by path-sandbox helpers [resolveUnderUncloud] and [resolveUnderUncloudDir].
+/// Callers that need the path string should use PlatformServiceFactory directly.
+Directory get uncloudBase =>
+    Directory(_uncloudBasePath ?? '/storage/emulated/0/unCloud');
+String? _uncloudBasePath;
+
+/// Warms the [uncloudBase] cache. Called at app startup or mode switch.
+/// Not strictly required — helpers fall back to the Android default if not called.
+Future<void> initUncloudBasePath() async {
+  _uncloudBasePath =
+      await PlatformServiceFactory.instance.getStorageBasePath();
+}
 
 Future<File?> resolveUnderUncloud(String inputPath) async {
   // Terima path relatif atau absolut; normalisasi & cegah path traversal
@@ -102,89 +112,56 @@ Future<String?> getLocalIpAddress() async {
   }
 }
 
+/// Returns platform-specific device identity and metadata.
+///
+/// Delegates to [PlatformServiceFactory] so platform detection is centralised.
+/// Returns a map with at minimum 'deviceId' and 'deviceName' keys.
 Future<Map<String, dynamic>> buildDeviceInfo() async {
-  late final DeviceInfoPlugin deviceInfo;
-
-  deviceInfo = DeviceInfoPlugin();
-  if (Platform.isAndroid) {
-    final info = await deviceInfo.androidInfo;
-    return {
-      'deviceName': info.model,
-      'manufacturer': info.manufacturer,
-      'brand': info.brand,
-      'os': 'Android',
-      'osVersion': info.version.release,
-      'deviceId': info.id, // Android ID — stable, no special permissions
-    };
-  } else if (Platform.isIOS) {
-    final info = await deviceInfo.iosInfo;
-    return {
-      'deviceName': info.name,
-      'model': info.model,
-      'os': 'iOS',
-      'osVersion': info.systemVersion,
-    };
-  }
-  return {'deviceName': Platform.localHostname, 'os': Platform.operatingSystem};
+  final svc = PlatformServiceFactory.instance;
+  final id = await svc.getDeviceId();
+  final name = await svc.getDeviceName();
+  return {
+    'deviceId': id,
+    'deviceName': name,
+    'os': Platform.operatingSystem,
+  };
 }
 
+/// Returns the unCloud storage directory for [sub] path on the current platform.
+///
+/// Creates the directory if it does not exist. Falls back to a temp dir if
+/// directory creation fails (e.g. permissions not yet granted).
 Future<Directory> getRootDir(String sub) async {
-  // ⚠️ Android: pakai shared storage /storage/emulated/0/Uncloud
-  if (Platform.isAndroid) {
-    final external = Directory('/storage/emulated/0/Uncloud$sub');
-    try {
-      if (!await external.exists()) {
-        await external.create(recursive: true);
-      }
-      return external;
-    } catch (_) {
-      // Kalau gagal (izin/akses), fallback ke app documents
-    }
-  }
-
-  // iOS / fallback
   try {
-    final dir = await getApplicationDocumentsDirectory();
+    final base = await PlatformServiceFactory.instance.getStorageBasePath();
+    final dir = Directory('$base$sub');
+    if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   } catch (_) {
-    return Directory.systemTemp.createTemp('uncloud');
+    return Directory.systemTemp.createTempSync('uncloud');
   }
 }
 
+/// Returns the unCloud downloads directory on the current platform.
+///
+/// Creates the directory if it does not exist. Falls back to a temp dir on failure.
 Future<Directory> getRootDirDownload() async {
-  // ⚠️ Android: pakai shared storage /storage/emulated/0/Uncloud
-  if (Platform.isAndroid) {
-    final external = Directory('/storage/emulated/0/Download/Uncloud');
-    try {
-      if (!await external.exists()) {
-        await external.create(recursive: true);
-      }
-      return external;
-    } catch (_) {
-      // Kalau gagal (izin/akses), fallback ke app documents
-    }
-  }
-
-  // iOS / fallback
   try {
-    final dir = await getApplicationDocumentsDirectory();
+    final path = await PlatformServiceFactory.instance.getDownloadsPath();
+    final dir = Directory(path);
+    if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   } catch (_) {
-    return Directory.systemTemp.createTemp('uncloud');
+    return Directory.systemTemp.createTempSync('uncloud_dl');
   }
 }
 
+/// Requests storage permissions required by the current platform.
+///
+/// Delegates to [PlatformServiceFactory]. Android requests MANAGE_EXTERNAL_STORAGE
+/// with a READ_EXTERNAL_STORAGE fallback. All other platforms return true immediately.
 Future<bool> ensureStoragePermission() async {
-  if (Platform.isAndroid) {
-    // Untuk Android 11+ bila pakai MANAGE_EXTERNAL_STORAGE:
-    final manage = await Permission.manageExternalStorage.request();
-    if (manage.isGranted) return true;
-
-    // Atau fallback minta read (dan write untuk <30)
-    final read = await Permission.storage.request(); // covers READ on <33
-    return read.isGranted;
-  }
-  return true;
+  return PlatformServiceFactory.instance.requestStoragePermissions();
 }
 
 String formatDate(dynamic isoString) {
