@@ -26,8 +26,15 @@ Future<void> initUncloudBasePath() async {
       await PlatformServiceFactory.instance.getStorageBasePath();
 }
 
+/// Resolves [inputPath] to a File that must exist inside the unCloud storage root.
+///
+/// Accepts relative or absolute paths. Returns null if:
+/// - the path is empty
+/// - the normalized path escapes the unCloud base directory (path traversal guard)
+/// - the file does not exist on disk
+///
+/// Used by the HTTP server to validate client-supplied file paths before serving.
 Future<File?> resolveUnderUncloud(String inputPath) async {
-  // Terima path relatif atau absolut; normalisasi & cegah path traversal
   final p0 = inputPath.trim();
   if (p0.isEmpty) return null;
 
@@ -36,67 +43,75 @@ Future<File?> resolveUnderUncloud(String inputPath) async {
   final base = p.normalize(uncloudBase.absolute.path);
   final target = p.normalize(candidate.absolute.path);
 
-  if (!target.startsWith(base)) return null; // tolak path di luar Uncloud
+  if (!target.startsWith(base)) return null; // reject paths outside unCloud
   if (!await candidate.exists()) return null;
   return candidate;
 }
 
+/// Resolves [inputPath] to a Directory that must be inside the unCloud storage root.
+///
+/// Accepts relative (recommended) or absolute paths. Returns null if the
+/// normalized path escapes the unCloud base directory (path traversal guard).
+/// Does NOT check whether the directory actually exists.
 Future<Directory?> resolveUnderUncloudDir(String inputPath) async {
-  // Menerima path relatif (disarankan) atau absolut
   final normalized = p.normalize(
     p.isAbsolute(inputPath) ? inputPath : p.join(uncloudBase.path, inputPath),
   );
 
   final base = p.normalize(uncloudBase.absolute.path);
   if (!normalized.startsWith(base)) {
-    return null; // tolak path di luar Uncloud
+    return null; // reject paths outside unCloud
   }
   return Directory(normalized);
 }
 
+/// Returns the WebSocket URL for the cloud backend using the stored JWT token.
+///
+/// Remote call to cloud backend. Token is read from SharedPreferences.
 Future<String> wsUrl() async {
   String token = await Preference.getToken();
-
   return 'ws://$webSocket/ws?token=$token';
 }
 
+/// Finds a random TCP port in the range 1024–65535 that is not currently in use.
+///
+/// Binds and immediately closes a ServerSocket to test availability.
+/// Used when entering Receiving mode to pick a port for the HTTP server.
 Future<int> getAvailablePort() async {
   final random = Random();
-  int port =
-      random.nextInt(65535 - 1024) + 1024; // Rentang port yang valid 1024-65535
-
-  // Cek apakah port tersedia
-  bool portAvailable = await _isPortAvailable(port);
-
-  // Jika port tidak tersedia, coba port lainnya
-  while (!portAvailable) {
+  int port = random.nextInt(65535 - 1024) + 1024;
+  while (!await _isPortAvailable(port)) {
     port = random.nextInt(65535 - 1024) + 1024;
-    portAvailable = await _isPortAvailable(port);
   }
-
   return port;
 }
 
+/// Returns true if [port] is available to bind on all IPv4 interfaces.
 Future<bool> _isPortAvailable(int port) async {
   try {
     final server = await ServerSocket.bind(InternetAddress.anyIPv4, port);
     await server.close();
-    return true; // Port tersedia
-  } catch (e) {
-    return false; // Port tidak tersedia
+    return true;
+  } catch (_) {
+    return false;
   }
 }
 
+/// Generates a cryptographically weak random alphanumeric string of [length] chars.
+///
+/// Used for session IDs and cancel tokens in upload flows.
 String generateRandomString(int length) {
   const characters =
       'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  Random random = Random();
-
-  return List.generate(length, (index) {
-    return characters[random.nextInt(characters.length)];
-  }).join();
+  final random = Random();
+  return List.generate(length, (_) => characters[random.nextInt(characters.length)]).join();
 }
 
+/// Returns the first non-loopback IPv4 address of this device, or "Unknown IP".
+///
+/// Used to display the local IP in the Receiving mode connection card so users
+/// on other devices know which address to connect to (though discovery is
+/// automatic via UDP — this is informational only).
 Future<String?> getLocalIpAddress() async {
   final interfaces = await NetworkInterface.list(
     type: InternetAddressType.IPv4,
@@ -232,6 +247,11 @@ bool isDocumentFile(String ext) {
   return allowedExtensions.contains(ext.toLowerCase());
 }
 
+/// Pings the local HTTP server at [port] to check if it is responding.
+///
+/// Hits http://127.0.0.1:[port]/ping with a 2-second timeout.
+/// Used by [ensureServerRunning] to detect a unresponsive server that is still
+/// registered as running in the foreground task manager.
 Future<bool> isServerAlive(int port) async {
   final uri = Uri.parse('http://127.0.0.1:$port/ping');
   try {
@@ -242,57 +262,56 @@ Future<bool> isServerAlive(int port) async {
   }
 }
 
+/// Extracts the lowercase file extension from [path], including the dot.
+///
+/// Returns empty string if [path] has no extension. Example: `/foo/bar.PDF` → `.pdf`.
 String extFromPath(String path) {
   final dot = path.lastIndexOf('.');
   if (dot == -1) return '';
-  return path.substring(dot).toLowerCase(); // contoh: .pdf
+  return path.substring(dot).toLowerCase();
 }
 
+/// Builds the raw-file download URL for a file at [serverPath] on [ip]:[port].
+///
+/// Uses the `/file` endpoint which streams file bytes without requiring auth.
+/// The caller is responsible for ensuring the user is connected to the right device.
 String buildFileUrl(String ip, int port, String serverPath) {
-  // endpoint file mentah (silakan sesuaikan dengan server kamu)
-  // misal: /file mengembalikan bytes sesuai path
   return 'http://$ip:$port/file?path=${Uri.encodeComponent(serverPath)}';
 }
 
+/// Opens a file from a remote unCloud server using the device's preferred app.
+///
+/// Builds a `/file` URL and passes it to the OS via [launchUrlString] with
+/// [LaunchMode.externalApplication] so the OS picks the best viewer (PDF reader,
+/// video player, etc.). The server streams the bytes; no local copy is saved.
 Future<void> openFileByType({
   required String ip,
   required int port,
   required Map<String, dynamic> folder,
 }) async {
   final path = folder['path'] as String;
-
-  // Untuk tipe lain, biar OS pilih app terbaik (PDF/Word/Video/Audio/HTML, dll)
   final fileUrl = buildFileUrl(ip, port, path);
-  await launchUrlString(
-    fileUrl,
-    mode: LaunchMode.externalApplication, // prefer buka di app eksternal
-  );
+  await launchUrlString(fileUrl, mode: LaunchMode.externalApplication);
 }
 
+/// Downloads a file from [url] and saves it to the platform downloads directory.
+///
+/// Uses Dio for streaming download (avoids loading the entire file into RAM).
+/// Shows a system notification via [showDownloadNotification] on completion.
+/// Errors are silently swallowed — the UI shows no feedback on failure.
 Future<void> downloadFile(String url, String fileName) async {
   try {
-    // Dapatkan direktori penyimpanan (Downloads)
-    Directory appDocDir = await getRootDirDownload();
-    String savePath = "${appDocDir.path}/$fileName";
-    // Gunakan Dio untuk download
-    Dio dio = Dio();
-    await dio.download(
-      url,
-      savePath,
-      onReceiveProgress: (received, total) {
-        // if (total != -1) {
-        //   double progress = received / total * 100;
-        //   print("Download progress: ${progress.toStringAsFixed(0)}%");
-        // }
-      },
-    );
-
+    final appDocDir = await getRootDirDownload();
+    final savePath = '${appDocDir.path}/$fileName';
+    await Dio().download(url, savePath);
     await showDownloadNotification(fileName);
-  } catch (e) {
-    // print("Gagal download: $e");
-  }
+  } catch (_) {}
 }
 
+/// Shows a system notification indicating that [fileName] has finished downloading.
+///
+/// Uses the flutter_local_notifications plugin with the 'download_channel' channel.
+/// Notification ID is always 0 — subsequent downloads overwrite the previous notification.
 Future<void> showDownloadNotification(String fileName) async {
   const AndroidNotificationDetails androidPlatformChannelSpecifics =
       AndroidNotificationDetails(

@@ -68,6 +68,10 @@ class SavedSessionService {
     return sessions.any((s) => s.deviceId == deviceId);
   }
 
+  /// Serializes [sessions] to JSON and writes to SharedPreferences.
+  ///
+  /// Local storage write — no network call. Overwrites the entire list on each
+  /// mutation (load-modify-save pattern) to keep the data consistent.
   static Future<void> _persist(List<SavedSession> sessions) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(

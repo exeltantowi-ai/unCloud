@@ -80,6 +80,9 @@ class DiscoveryService {
     return _discoveryController!.stream;
   }
 
+  /// Stops UDP advertising and releases the advertising socket.
+  ///
+  /// Call this when switching out of Receiving mode or on app dispose.
   static void stopAdvertising() {
     _advertiseTimer?.cancel();
     _advertiseTimer = null;
@@ -87,6 +90,10 @@ class DiscoveryService {
     _advertisingSocket = null;
   }
 
+  /// Stops UDP discovery and closes the discovery stream.
+  ///
+  /// Call this when switching to Receiving mode (no need to scan while serving)
+  /// or on app dispose.
   static void stopDiscovery() {
     _discoverySocket?.close();
     _discoverySocket = null;

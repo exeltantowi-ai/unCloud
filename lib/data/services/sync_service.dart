@@ -81,6 +81,10 @@ class SyncService {
     await _saveManifest(imei, manifest);
   }
 
+  /// Loads the sync manifest for [imei] from SharedPreferences.
+  ///
+  /// Local storage read. Returns a default empty manifest if nothing is stored
+  /// or if the stored JSON is corrupt.
   static Future<Map<String, dynamic>> _loadManifest(String imei) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('$_manifestPrefix$imei');
@@ -92,6 +96,9 @@ class SyncService {
     }
   }
 
+  /// Persists the updated sync manifest for [imei] to SharedPreferences.
+  ///
+  /// Local storage write. Called after each sync cycle completes.
   static Future<void> _saveManifest(
       String imei, Map<String, dynamic> manifest) async {
     final prefs = await SharedPreferences.getInstance();

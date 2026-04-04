@@ -1,3 +1,8 @@
+/// Persisted record of a previously connected unCloud device.
+///
+/// Stored in SharedPreferences via [SavedSessionService]. Displayed in the
+/// "Saved Sessions" tab in Sending mode with an online/offline badge derived
+/// from the current discovery state.
 class SavedSession {
   final String deviceId; // androidInfo.id — stable, no special permissions
   final String deviceName;
