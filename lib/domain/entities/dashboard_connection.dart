@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:uncloud_app/components/session.dart';
 
-import '../components/shared.dart';
+import 'package:uncloud_app/components/shared.dart';
 
 class DashboardConnection {
   int id;

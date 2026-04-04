@@ -82,7 +82,7 @@ class HttpServerHandler extends TaskHandler {
   Future<void> onRepeatEvent(DateTime timestamp) async {}
 
   @override
-  Future<void> onDestroy(DateTime timestamp) async {
+  Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
     await _httpServer?.close();
   }
 
