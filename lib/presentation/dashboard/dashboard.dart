@@ -7,16 +7,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:uncloud_app/background/foreground_helper.dart';
 import 'package:uncloud_app/components/session.dart';
-import 'package:uncloud_app/file_manager/file_manager.dart';
+import 'package:uncloud_app/presentation/file_manager/file_manager.dart';
 import 'package:uncloud_app/helper/helper.dart';
-import 'package:uncloud_app/login/login.dart';
+import 'package:uncloud_app/presentation/login/login.dart';
 import 'package:http/http.dart' as http;
-import 'package:uncloud_app/services/discovery_service.dart';
-import 'package:uncloud_app/services/storage_info_service.dart';
-import 'package:uncloud_app/services/saved_session_service.dart';
-import 'package:uncloud_app/model/saved_session.dart';
-import 'package:uncloud_app/model/storage_info.dart';
-import 'package:uncloud_app/services/sync_service.dart';
+import 'package:uncloud_app/data/services/discovery_service.dart';
+import 'package:uncloud_app/data/services/storage_info_service.dart';
+import 'package:uncloud_app/data/services/saved_session_service.dart';
+import 'package:uncloud_app/domain/entities/saved_session.dart';
+import 'package:uncloud_app/domain/entities/storage_info.dart';
+import 'package:uncloud_app/data/services/sync_service.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});

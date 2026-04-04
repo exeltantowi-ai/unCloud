@@ -5,7 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:mime/mime.dart';
-import 'package:uncloud_app/file_manager/file_manager_sub.dart';
+import 'package:uncloud_app/presentation/file_manager/file_manager_sub.dart';
 import 'package:uncloud_app/components/session.dart';
 import 'package:uncloud_app/helper/helper.dart';
 

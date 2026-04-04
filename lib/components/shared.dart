@@ -1,7 +1,7 @@
 import 'package:jwt_decoder/jwt_decoder.dart';
 import 'package:uncloud_app/components/constant.dart';
 import 'package:uncloud_app/components/session.dart';
-import 'package:uncloud_app/model/login.dart';
+import 'package:uncloud_app/domain/entities/login.dart';
 
 Uri getUrl({required String pathUrl, Map<String, dynamic>? params}) {
   Uri uri = Uri.http(server, appAPI + pathUrl, params);

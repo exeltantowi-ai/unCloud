@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'package:disk_space_plus/disk_space_plus.dart';
 import 'package:path_provider/path_provider.dart';
-import '../model/storage_info.dart';
+import 'package:uncloud_app/domain/entities/storage_info.dart';
 
 class StorageInfoService {
   static const _folder = 'unCloud';

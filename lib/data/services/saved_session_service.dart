@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../model/saved_session.dart';
+import 'package:uncloud_app/domain/entities/saved_session.dart';
 
 class SavedSessionService {
   static const _key = 'saved_sessions';
