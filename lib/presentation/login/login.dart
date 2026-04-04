@@ -12,45 +12,50 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  // final TextEditingController _referralController = TextEditingController();
-  final GoogleSignIn _googleSignIn = GoogleSignIn(
-    scopes: ['email', 'profile'],
-  );
+  /// Initializes the google_sign_in v7 singleton and attempts a lightweight
+  /// silent sign-in on screen load. No serverClientId needed — the app stores
+  /// [account.id] directly and never exchanges an auth code with a backend.
+  @override
+  void initState() {
+    super.initState();
+    GoogleSignIn.instance.initialize();
+    GoogleSignIn.instance.attemptLightweightAuthentication();
+  }
 
+  /// Signs the user in with Google and navigates to [DashboardScreen].
+  ///
+  /// Stores the Google account ID (used as the LAN auth token in /ping and
+  /// /folders requests) in SharedPreferences via [Preference.setPreferenceLogin].
+  /// No backend JWT exchange — the account.id is the sole auth credential.
+  ///
+  /// Throws [GoogleSignInException] on cancellation or error; the catch block
+  /// shows a snackbar so the user can retry.
   Future<void> _signInWithGoogle(BuildContext context) async {
     try {
-      _googleSignIn.disconnect();
-      _googleSignIn.signInSilently();
-      GoogleSignInAccount? account = await _googleSignIn.signIn();
-
-      if (account != null) {
-        // Store Google account info directly — no backend call
-        Preference.setPreferenceLogin(
-          account.displayName ?? account.email,
-          account.email,
-          '', // no backend JWT
-          '', // no backend JWT
-          account.id, // Google account ID used for LAN auth
-        );
-        if (!context.mounted) return;
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (_) => const DashboardScreen()),
-        );
-      }
-    } catch (error) {
+      final account = await GoogleSignIn.instance.authenticate();
+      Preference.setPreferenceLogin(
+        account.displayName ?? account.email,
+        account.email,
+        '', // no backend JWT
+        '', // no backend JWT
+        account.id, // Google account ID used for LAN auth
+      );
+      if (!context.mounted) return;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const DashboardScreen()),
+      );
+    } on GoogleSignInException catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Login gagal')),
+      );
+    } catch (_) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Login gagal')),
       );
     }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _googleSignIn.disconnect();
-    _googleSignIn.signInSilently();
   }
 
   @override
