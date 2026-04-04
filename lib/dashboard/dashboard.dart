@@ -43,8 +43,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     userName = await Preference.getUserName();
     email = await Preference.getEmail();
     ipAddress = await getLocalIpAddress();
-    loadStorage();
     final wasServing = await Preference.getIsServerMode();
+    // Fix 4: set selectedIndex BEFORE loadStorage() so the UI is correct immediately
+    if (wasServing && mounted) setState(() => selectedIndex = 0);
+    loadStorage();
     if (wasServing) {
       final lastPort = await Preference.getLastServerPort();
       await generateLocalConnection(lastPort);
@@ -65,10 +67,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final port = d['port'];
         final googleID = await Preference.getGoogleID();
         final wasDisconnected = d['disconnect'] == true;
-
-        if (imei == imeiAddress) {
-          selectedIndex = 0;
-        }
 
         final uri = Uri.parse('http://$ip:$port/ping?sub=$googleID');
 
@@ -99,22 +97,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               d['sdCardPath'] = info['sdCardPath'];
             }
 
-            // Save/update session for Sending tab
+            // Update session if already saved (do NOT auto-save new devices)
             final deviceId = d['deviceId'] as String? ?? '';
             if (deviceId.isNotEmpty) {
               final alreadySaved = await SavedSessionService.isSaved(deviceId);
-              if (!alreadySaved) {
-                await SavedSessionService.save(SavedSession(
-                  deviceId: deviceId,
-                  deviceName: d['deviceName'] as String? ?? 'Unknown',
-                  lastKnownIP: d['ip'] as String,
-                  lastKnownPort: d['port'] as int,
-                  lastConnectedAt: DateTime.now().toIso8601String(),
-                  hasSDCard: d['sdCardPath'] != null,
-                  lastSDFreeSpace: d['sdFreeSpace'] as double?,
-                  lastInternalFreeSpace: d['freeSpace'] as double?,
-                ));
-              } else {
+              d['isSaved'] = alreadySaved;
+              if (alreadySaved) {
                 await SavedSessionService.update(
                   deviceId,
                   newIP: d['ip'] as String,
@@ -123,10 +111,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   sdFree: d['sdFreeSpace'] as double?,
                   hasSDCard: d['sdCardPath'] != null,
                 );
+                final updated = await SavedSessionService.loadAll();
+                if (mounted) setState(() => _savedSessions = updated);
               }
-              d['isSaved'] = true;
-              final updated = await SavedSessionService.loadAll();
-              if (mounted) setState(() => _savedSessions = updated);
             }
 
             // Trigger auto-sync when device comes back online
@@ -135,10 +122,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             }
 
             return;
-          } else {
-            if (imei == imeiAddress) {
-              generateLocalConnection(port);
-            }
           }
         } catch (_) {
           // ignore
@@ -229,6 +212,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       port = await getAvailablePort();
     }
 
+    // Fix 2 & 3: stop discovery listener — Receiving mode doesn't scan for peers
+    DiscoveryService.stopDiscovery();
+
     final googleID = await Preference.getGoogleID();
     await StorageInfoService.ensureFolders();
     final sdCardPath = await StorageInfoService.getSDCardPath() ?? '';
@@ -241,18 +227,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
     await Preference.setServerMode(true, port: port);
     await DiscoveryService.advertise(port: port, deviceName: deviceName, deviceId: imei);
 
-    if (!context.mounted) return;
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Connection Berhasil dibuat')),
     );
-    reconnect();
   }
 
   Future<void> stopService() async {
     await Preference.setServerMode(false);
     DiscoveryService.stopAdvertising();
     await FlutterForegroundTask.stopService();
-    if (!context.mounted) return;
+    // Fix 1: clear stale device list so reconnect() doesn't operate on ghost entries
+    // Fix 3: stop UDP discovery listener — not needed while in Receiving mode
+    DiscoveryService.stopDiscovery();
+    if (mounted) setState(() => storagedevices = []);
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Connection Berhasil ditutup')),
     );
@@ -326,24 +315,95 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  String _formatDate(String iso) {
-    try {
-      final dt = DateTime.parse(iso);
-      final diff = DateTime.now().difference(dt);
-      if (diff.inDays == 0) return 'today';
-      if (diff.inDays == 1) return 'yesterday';
-      return '${diff.inDays} days ago';
-    } catch (_) {
-      return '';
-    }
+  Widget _buildDeviceCard({
+    required String deviceName,
+    required bool isOnline,
+    required double freeSpaceMB,
+    required double totalSpaceMB,
+    bool isSaved = true,
+    VoidCallback? onTap,
+    VoidCallback? onDelete,
+  }) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      leading: Stack(
+        children: [
+          const Icon(Icons.phone_android, size: 36, color: Colors.black87),
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: Container(
+              width: 12,
+              height: 12,
+              decoration: BoxDecoration(
+                color: isOnline ? Colors.green : Colors.grey,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 2),
+              ),
+            ),
+          ),
+        ],
+      ),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(deviceName, style: const TextStyle(fontWeight: FontWeight.w600)),
+          Row(
+            children: [
+              Container(
+                margin: const EdgeInsets.only(top: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isOnline ? Colors.green.shade50 : Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: isOnline ? Colors.green : Colors.grey.shade400,
+                    width: 1,
+                  ),
+                ),
+                child: Text(
+                  isOnline ? 'Online' : 'Offline',
+                  style: TextStyle(
+                    color: isOnline ? Colors.green[800] : Colors.grey,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              if (isOnline) ...[
+                const SizedBox(width: 8),
+                const Text('Internal Storage',
+                    style: TextStyle(color: Colors.black, fontSize: 12)),
+              ],
+              if (!isSaved) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text('New',
+                      style: TextStyle(fontSize: 11, color: Colors.deepOrange)),
+                ),
+              ],
+            ],
+          ),
+          if (isOnline && totalSpaceMB > 0)
+            StorageBar(freeSpace: freeSpaceMB, totalSpace: totalSpaceMB),
+        ],
+      ),
+      trailing: isSaved && onDelete != null
+          ? IconButton(
+              icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+              onPressed: onDelete,
+            )
+          : null,
+      onTap: onTap,
+    );
   }
 
   Widget _buildSavedSessionsTab() {
-    final onlineIds = storagedevices
-        .where((d) => d['disconnect'] == false)
-        .map((d) => d['deviceId'] as String? ?? '')
-        .toSet();
-
     if (_savedSessions.isEmpty) {
       return const Center(
         child: Text(
@@ -360,86 +420,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (context, i) {
         final session = _savedSessions[i];
-        final isOnline = onlineIds.contains(session.deviceId);
         final liveDevice = storagedevices.firstWhere(
           (d) => d['deviceId'] == session.deviceId,
           orElse: () => {},
         );
-        return ListTile(
-          leading: Stack(
-            children: [
-              const Icon(Icons.phone_android, size: 32),
-              Positioned(
-                right: 0,
-                bottom: 0,
-                child: Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    color: isOnline ? Colors.green : Colors.grey,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 1.5),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          title: Text(
-            session.deviceName,
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: isOnline ? Colors.black87 : Colors.grey,
-            ),
-          ),
-          subtitle: Text(
-            isOnline
-                ? '${(liveDevice['freeSpace'] as double? ?? session.lastInternalFreeSpace ?? 0).toStringAsFixed(1)} GB free'
-                : 'Last seen ${_formatDate(session.lastConnectedAt)}',
-            style: TextStyle(
-              fontSize: 12,
-              color: isOnline ? Colors.green.shade700 : Colors.grey,
-            ),
-          ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: isOnline ? Colors.green.shade50 : Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  isOnline ? 'Online' : 'Offline',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: isOnline ? Colors.green.shade700 : Colors.grey,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              IconButton(
-                icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
-                tooltip: 'Remove saved session',
-                onPressed: () async {
-                  await SavedSessionService.delete(session.deviceId);
-                  final updated = await SavedSessionService.loadAll();
-                  setState(() {
-                    _savedSessions = updated;
-                    if (_savedSessions.isEmpty) _sendingTabIndex = 1;
-                  });
-                },
-              ),
-            ],
-          ),
+        final isOnline = liveDevice.isNotEmpty && liveDevice['disconnect'] == false;
+        return _buildDeviceCard(
+          deviceName: session.deviceName,
+          isOnline: isOnline,
+          freeSpaceMB: liveDevice['freeSpace'] as double? ?? 0.0,
+          totalSpaceMB: liveDevice['totalSpace'] as double? ?? 0.0,
+          isSaved: true,
           onTap: isOnline
               ? () => _handleSavedSessionTap(session, liveDevice)
-              : () {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              : () => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
                     content: Text(
                         'Device not on this WiFi. Ask them to open unCloud on the same network.'),
-                  ));
-                },
+                  )),
+          onDelete: () async {
+            await SavedSessionService.delete(session.deviceId);
+            final updated = await SavedSessionService.loadAll();
+            setState(() {
+              _savedSessions = updated;
+              if (_savedSessions.isEmpty) _sendingTabIndex = 1;
+            });
+          },
         );
       },
     );
@@ -467,32 +472,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (context, i) {
         final d = newDevices[i];
-        final ip = (d['ip'] ?? '-').toString();
-        final port = d['port'] as int? ?? 0;
-        return ListTile(
-          leading: const Icon(Icons.phone_android),
-          title: Text(d['deviceName'] as String? ?? 'Unknown'),
-          subtitle: Text(
-            '${(d['freeSpace'] as double? ?? 0).toStringAsFixed(1)} GB free',
-            style: const TextStyle(fontSize: 12),
-          ),
-          trailing: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-              color: Colors.orange.shade50,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Text('New',
-                style: TextStyle(fontSize: 11, color: Colors.deepOrange)),
-          ),
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => FolderListPage(ip: ip, port: port),
-              ),
-            );
-          },
+        return _buildDeviceCard(
+          deviceName: d['deviceName'] as String? ?? 'Unknown',
+          isOnline: d['disconnect'] == false,
+          freeSpaceMB: d['freeSpace'] as double? ?? 0.0,
+          totalSpaceMB: d['totalSpace'] as double? ?? 0.0,
+          isSaved: false,
+          onTap: () => _showNewDeviceConfirmDialog(d),
         );
       },
     );
@@ -659,6 +645,57 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  void _showNewDeviceConfirmDialog(Map<String, dynamic> d) {
+    final deviceName = d['deviceName'] as String? ?? 'Unknown';
+    final ip = (d['ip'] ?? '').toString();
+    final port = d['port'] as int? ?? 0;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Connect to $deviceName?'),
+        content: const Text(
+          'Save this device to your sessions and open the file browser?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              final deviceId = d['deviceId'] as String? ?? '';
+              if (deviceId.isNotEmpty) {
+                await SavedSessionService.save(SavedSession(
+                  deviceId: deviceId,
+                  deviceName: deviceName,
+                  lastKnownIP: ip,
+                  lastKnownPort: port,
+                  lastConnectedAt: DateTime.now().toIso8601String(),
+                  hasSDCard: d['sdCardPath'] != null,
+                  lastSDFreeSpace: d['sdFreeSpace'] as double?,
+                  lastInternalFreeSpace: d['freeSpace'] as double?,
+                ));
+                d['isSaved'] = true;
+                final updated = await SavedSessionService.loadAll();
+                if (mounted) {
+                  setState(() {
+                    _savedSessions = updated;
+                    _sendingTabIndex = 0;
+                  });
+                }
+              }
+              if (mounted) {
+                _openFolderBrowser(ip: ip, port: port, dest: 'internal');
+              }
+            },
+            child: const Text('Save & Connect'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> loadStorage() async {
     // Load saved sessions and set smart default tab
     final sessions = await SavedSessionService.loadAll();
@@ -681,9 +718,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
     DiscoveryService.discover().listen((discovered) async {
       if (!mounted) return;
       final host = discovered['host'] as String;
+      final port = discovered['port'] as int;
       final deviceId = discovered['deviceId'] as String? ?? '';
+      // Skip own device — we broadcast and also receive our own UDP packets
+      if (deviceId.isNotEmpty && deviceId == imei) return;
       final alreadyKnown = storagedevices.any((d) => d['ip'] == host);
       if (!alreadyKnown) {
+        // Pre-ping: verify same Google account before showing device
+        final googleID = await Preference.getGoogleID();
+        try {
+          final res = await http
+              .get(Uri.parse('http://$host:$port/ping?sub=${Uri.encodeComponent(googleID)}'))
+              .timeout(const Duration(seconds: 3));
+          if (res.statusCode != 200) return; // 403 = different account
+        } catch (_) {
+          return; // timeout or unreachable — discard silently
+        }
         final isSaved = deviceId.isNotEmpty && await SavedSessionService.isSaved(deviceId);
         if (!mounted) return;
         setState(() {
@@ -877,13 +927,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                         Expanded(
                           child: GestureDetector(
-                            onTap: () {
-                              setState(() {
-                                if (selectedIndex == 0) {
-                                  stopService();
-                                }
-                                selectedIndex = 1;
-                              });
+                            onTap: () async {
+                              if (selectedIndex == 0) {
+                                await stopService();
+                                // Fix 2: restart UDP discovery now that we're in Sending mode
+                                loadStorage();
+                              }
+                              if (mounted) setState(() => selectedIndex = 1);
                             },
                             child: Container(
                               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -961,158 +1011,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ],
                   ),
                 ),
-              ] else ...[
-              const Row(
-                mainAxisAlignment: MainAxisAlignment.start,
-                children: [
-                  Text("List of available devices",
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  Spacer(),
-                  Icon(Icons.sort),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Container(
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: Colors.grey.shade400),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    children: [
-                      storagedevices.isEmpty
-                          ? Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(Icons.devices_other,
-                                      color: Colors.grey[500]),
-                                  const SizedBox(width: 8),
-                                  Text('Belum ada perangkat tersimpan',
-                                      style:
-                                          TextStyle(color: Colors.grey[600])),
-                                ],
-                              ),
-                            )
-                          : ListView.separated(
-                              shrinkWrap: true,
-                              physics: const AlwaysScrollableScrollPhysics(),
-                              padding: const EdgeInsets.symmetric(vertical: 2),
-                              itemCount: storagedevices.length,
-                              separatorBuilder: (_, __) => Divider(
-                                  height: 1, color: Colors.grey.shade300),
-                              itemBuilder: (context, i) {
-                                final d = storagedevices[i];
-                                final name =
-                                    (d['deviceName'] ?? 'Unknown').toString();
-                                final ip = (d['ip'] ?? '-').toString();
-                                final port = (d['port'] ?? '-').toString();
-                                final isConnected = d['disconnect'] == false;
-
-                                return ListTile(
-                                  contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 4),
-                                  leading: Stack(
-                                    children: [
-                                      const Icon(Icons.phone_android,
-                                          size: 36, color: Colors.black87),
-                                      Positioned(
-                                        right: 0,
-                                        bottom: 0,
-                                        child: Container(
-                                          width: 12,
-                                          height: 12,
-                                          decoration: BoxDecoration(
-                                            color: isConnected
-                                                ? Colors.green
-                                                : Colors.red,
-                                            shape: BoxShape.circle,
-                                            border: Border.all(
-                                                color: Colors.white, width: 2),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  title: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(name,
-                                          style: const TextStyle(
-                                              fontWeight: FontWeight.w600)),
-                                      Row(
-                                        children: [
-                                          Container(
-                                            margin:
-                                                const EdgeInsets.only(top: 2),
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 8, vertical: 2),
-                                            decoration: BoxDecoration(
-                                              color: isConnected
-                                                  ? Colors.green.shade50
-                                                  : Colors.red.shade50,
-                                              borderRadius:
-                                                  BorderRadius.circular(12),
-                                              border: Border.all(
-                                                color: isConnected
-                                                    ? Colors.green
-                                                    : Colors.red,
-                                                width: 1,
-                                              ),
-                                            ),
-                                            child: Text(
-                                              isConnected
-                                                  ? 'Online'
-                                                  : 'Offline',
-                                              style: TextStyle(
-                                                color: isConnected
-                                                    ? Colors.green[800]
-                                                    : Colors.red[800],
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                            ),
-                                          ),
-                                          const Spacer(),
-                                          Text(
-                                            isConnected
-                                                ? 'Internal Storage'
-                                                : '',
-                                            style: const TextStyle(
-                                              color: Colors.black,
-                                              fontSize: 12,
-                                            ),
-                                          )
-                                        ],
-                                      ),
-                                      isConnected && (d['totalSpace'] as double? ?? 0.0) > 0
-                                          ? StorageBar(
-                                              freeSpace: d['freeSpace'] as double? ?? 0.0,
-                                              totalSpace: d['totalSpace'] as double? ?? 0.0,
-                                            )
-                                          : const SizedBox()
-                                    ],
-                                  ),
-                                  onTap: isConnected && selectedIndex == 1
-                                      ? () {
-                                          Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (_) => FolderListPage(
-                                                ip: ip,
-                                                port: int.tryParse(port) ?? 0,
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                      : null,
-                                );
-                              },
-                            ),
-                    ],
-                  )),
               ],
               const SizedBox(height: 30),
             ],

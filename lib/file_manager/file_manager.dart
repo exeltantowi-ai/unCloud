@@ -6,7 +6,17 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:mime/mime.dart';
 import 'package:uncloud_app/file_manager/file_manager_sub.dart';
+import 'package:uncloud_app/components/session.dart';
 import 'package:uncloud_app/helper/helper.dart';
+
+// ── Upload progress snapshot ─────────────────────────────────────────────────
+class _UploadProgress {
+  final int filesDone;
+  final int filesTotal;
+  final String currentFileName;
+  final double totalFraction; // 0.0 → 1.0 weighted by bytes
+  const _UploadProgress(this.filesDone, this.filesTotal, this.currentFileName, this.totalFraction);
+}
 
 // ── Semaphore for concurrency limiting ──────────────────────────────────────
 class _Semaphore {
@@ -60,6 +70,10 @@ class _FolderListPageState extends State<FolderListPage> {
   bool _isLoading = false;
   String ip = "";
   int port = 0;
+  String _googleId = '';
+  bool _uploadCancelled = false;
+  String _uploadSessionId = '';
+  String _uploadBaseUrl = '';
 
   @override
   void initState() {
@@ -67,7 +81,10 @@ class _FolderListPageState extends State<FolderListPage> {
     ip = widget.ip;
     port = widget.port;
     _searchController.addListener(() => setState(() {}));
-    _fetchFolderList();
+    Preference.getGoogleID().then((id) {
+      _googleId = id;
+      _fetchFolderList();
+    });
   }
 
   @override
@@ -79,7 +96,7 @@ class _FolderListPageState extends State<FolderListPage> {
   Future<void> _fetchFolderList() async {
     setState(() => _isLoading = true);
     try {
-      final url = 'http://$ip:$port/folders';
+      final url = 'http://$ip:$port/folders?auth=${Uri.encodeComponent(_googleId)}';
       final response = await http.get(Uri.parse(url));
 
       if (response.statusCode == 200) {
@@ -157,20 +174,34 @@ class _FolderListPageState extends State<FolderListPage> {
     );
   }
 
+  Future<void> _cancelUpload() async {
+    _uploadCancelled = true;
+    if (_uploadBaseUrl.isNotEmpty && _uploadSessionId.isNotEmpty) {
+      try {
+        await http.post(Uri.parse(
+            '$_uploadBaseUrl/cancel?sessionId=${Uri.encodeComponent(_uploadSessionId)}'));
+      } catch (_) {}
+    }
+  }
+
   Future<void> uploadFiles(String ip, int port, List<String> filePaths,
       {String? sub, String dest = 'internal'}) async {
     if (filePaths.isEmpty) return;
 
+    _uploadCancelled = false;
+    _uploadSessionId = '';
     final base = 'http://$ip:$port';
+    _uploadBaseUrl = base;
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 30)
-      // idleTimeout must be Duration.zero (disabled) for large file uploads.
-      // The default 15s idle timeout fires mid-stream on slow connections and
-      // kills the transfer. LocalSend disables it for the same reason.
+      // Disable idle timeout — default 15 s would kill a mid-stream large file.
       ..idleTimeout = Duration.zero;
 
     ScaffoldMessengerState? messenger;
     if (mounted) messenger = ScaffoldMessenger.of(context);
+
+    final progressNotifier = ValueNotifier<_UploadProgress>(
+        const _UploadProgress(0, 1, '', 0.0));
 
     try {
       // ── Phase 1: announce all files, get session + tokens ──────────────
@@ -185,7 +216,7 @@ class _FolderListPageState extends State<FolderListPage> {
 
       final prepReq = await client.postUrl(Uri.parse('$base/prepare-upload'));
       prepReq.headers.contentType = ContentType.json;
-      final prepBody = jsonEncode({'files': fileEntries, 'sub': sub ?? '', 'dest': dest});
+      final prepBody = jsonEncode({'files': fileEntries, 'sub': sub ?? '', 'dest': dest, 'googleId': _googleId});
       prepReq.contentLength = utf8.encode(prepBody).length;
       prepReq.write(prepBody);
       final prepResp = await prepReq.close();
@@ -201,73 +232,153 @@ class _FolderListPageState extends State<FolderListPage> {
 
       final prepJson = jsonDecode(await prepResp.transform(utf8.decoder).join()) as Map<String, dynamic>;
       final sessionId = prepJson['sessionId'] as String;
+      _uploadSessionId = sessionId;
       final tokens = Map<String, String>.from(prepJson['tokens'] as Map);
+
+      // ── Byte totals for overall progress ───────────────────────────────
+      final totalBytes = fileEntries.fold<int>(0, (s, e) => s + (e['size'] as int));
+      // sentBytes is shared across concurrent uploads; safe in Dart's single-threaded runtime.
+      var sentBytes = 0;
+      var doneFiles = 0;
+      final totalFiles = filePaths.length;
+
+      progressNotifier.value = _UploadProgress(0, totalFiles,
+          (fileEntries.first['fileName'] as String), 0.0);
+
+      // ── Show persistent progress SnackBar ──────────────────────────────
+      if (mounted) {
+        messenger?.clearSnackBars();
+        messenger?.showSnackBar(SnackBar(
+          duration: const Duration(hours: 1),
+          content: ValueListenableBuilder<_UploadProgress>(
+            valueListenable: progressNotifier,
+            builder: (ctx, prog, _) {
+              return Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                totalFiles > 1
+                                    ? '${prog.filesDone + 1} / $totalFiles  ${prog.currentFileName}'
+                                    : prog.currentFileName,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            ),
+                            Text(
+                              '${(prog.totalFraction * 100).toStringAsFixed(0)}%',
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        LinearProgressIndicator(
+                          value: prog.totalFraction,
+                          backgroundColor: Colors.white30,
+                          color: Colors.white,
+                          minHeight: 4,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  GestureDetector(
+                    onTap: () {
+                      _cancelUpload();
+                      messenger?.clearSnackBars();
+                    },
+                    child: const Icon(Icons.cancel, color: Colors.white70, size: 22),
+                  ),
+                ],
+              );
+            },
+          ),
+        ));
+      }
 
       // ── Phase 2: stream each file — max 3 concurrent ───────────────────
       final sem = _Semaphore(3);
-      int done = 0;
-      final total = filePaths.length;
-
-      // Show persistent progress snackbar
-      ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? bar;
-      if (mounted) {
-        bar = messenger?.showSnackBar(SnackBar(
-          duration: const Duration(hours: 1),
-          content: StatefulBuilder(builder: (ctx, setSnack) {
-            return Row(children: [
-              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
-              const SizedBox(width: 12),
-              Text('Uploading 0 / $total…'),
-            ]);
-          }),
-        ));
-      }
 
       final futures = fileEntries.map((entry) async {
         await sem.acquire();
         try {
           final fileId = entry['fileId'] as String;
           final token = tokens[fileId]!;
-          final filePath = filePaths[fileEntries.indexOf(entry)];
+          final idx = fileEntries.indexOf(entry);
+          final filePath = filePaths[idx];
           final file = File(filePath);
           final size = entry['size'] as int;
           final mime = entry['mimeType'] as String;
           final name = entry['fileName'] as String;
 
-          final uri = Uri.parse('$base/upload?sessionId=${Uri.encodeComponent(sessionId)}'
-              '&fileId=${Uri.encodeComponent(fileId)}&token=${Uri.encodeComponent(token)}');
+          final uri = Uri.parse('$base/upload'
+              '?sessionId=${Uri.encodeComponent(sessionId)}'
+              '&fileId=${Uri.encodeComponent(fileId)}'
+              '&token=${Uri.encodeComponent(token)}');
           final upReq = await client.postUrl(uri);
           upReq.headers.contentType = ContentType.parse(mime);
           upReq.headers.set('x-file-name', Uri.encodeComponent(name));
           upReq.contentLength = size;
 
-          // Stream bytes from disk → socket. Zero RAM buffering.
-          await upReq.addStream(file.openRead());
+          // Read in 1 MB chunks (dart:io default is 64 KB).
+          // Larger chunks = fewer Dart event-loop iterations = less overhead.
+          // Byte counting + UI throttle at 100 ms intervals.
+          const readChunkSize = 4 * 1024 * 1024; // 4 MB
+          var lastUpdateMs = 0;
+          final countingStream = () async* {
+            final raf = await file.open();
+            try {
+              while (true) {
+                if (_uploadCancelled) break;
+                final chunk = await raf.read(readChunkSize);
+                if (chunk.isEmpty) break;
+                if (_uploadCancelled) break;
+                sentBytes += chunk.length;
+                final nowMs = DateTime.now().millisecondsSinceEpoch;
+                if (nowMs - lastUpdateMs >= 100) {
+                  lastUpdateMs = nowMs;
+                  progressNotifier.value = _UploadProgress(
+                    doneFiles, totalFiles, name,
+                    totalBytes > 0 ? sentBytes / totalBytes : 0.0,
+                  );
+                }
+                yield chunk;
+              }
+            } finally {
+              await raf.close();
+            }
+          }();
+
+          await upReq.addStream(countingStream);
           final upResp = await upReq.close();
           await upResp.drain<void>();
 
-          done++;
-          if (mounted) {
-            messenger?.clearSnackBars();
-            if (done < total) {
-              messenger?.showSnackBar(SnackBar(
-                duration: const Duration(hours: 1),
-                content: Text('Uploading $done / $total…'),
-              ));
-            }
-          }
+          doneFiles++;
+          progressNotifier.value = _UploadProgress(
+            doneFiles, totalFiles, name,
+            totalBytes > 0 ? sentBytes / totalBytes : 1.0,
+          );
         } finally {
           sem.release();
         }
       }).toList();
 
       await Future.wait(futures);
-      bar?.close();
 
       if (mounted) {
         messenger?.clearSnackBars();
-        messenger?.showSnackBar(SnackBar(content: Text('$total file${total == 1 ? '' : 's'} uploaded')));
-        _fetchFolderList();
+        if (!_uploadCancelled) {
+          messenger?.showSnackBar(SnackBar(
+              content: Text('$totalFiles file${totalFiles == 1 ? '' : 's'} uploaded')));
+          _fetchFolderList();
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -275,6 +386,7 @@ class _FolderListPageState extends State<FolderListPage> {
         messenger?.showSnackBar(SnackBar(content: Text('Upload failed: $e')));
       }
     } finally {
+      progressNotifier.dispose();
       client.close();
     }
   }

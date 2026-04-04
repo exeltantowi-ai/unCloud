@@ -153,6 +153,11 @@ class HttpServerHandler extends TaskHandler {
         // 🔹 GET /folders → list root folders
         // ───────────────────────────────
         if (req.method == 'GET' && path == '/folders') {
+          final authId = req.uri.queryParameters['auth'] ?? '';
+          if (_googleID.isNotEmpty && _googleID != authId) {
+            _json(req, {'error': 'Invalid Email'}, status: 403);
+            return;
+          }
           final items = await _listTopLevelFolders();
           _json(req, items);
           return;
@@ -163,6 +168,11 @@ class HttpServerHandler extends TaskHandler {
         // ───────────────────────────────
         if (req.method == 'GET' && path == '/folders/sub') {
           final qp = req.uri.queryParameters;
+          final authId = qp['auth'] ?? '';
+          if (_googleID.isNotEmpty && _googleID != authId) {
+            _json(req, {'error': 'Invalid Email'}, status: 403);
+            return;
+          }
           final items = await _listSubLevelFolders(qp['sub'] ?? '');
           _json(req, items);
           return;
@@ -364,6 +374,12 @@ class HttpServerHandler extends TaskHandler {
             return;
           }
 
+          final googleIdReq = (body['googleId'] as String?) ?? '';
+          if (_googleID.isNotEmpty && _googleID != googleIdReq) {
+            _json(req, {'error': 'Invalid Email'}, status: 403);
+            return;
+          }
+
           // Reject if a session is already in progress
           final active = _sessions.values.where((s) => !s.cancelled);
           if (active.isNotEmpty) {
@@ -437,6 +453,9 @@ class HttpServerHandler extends TaskHandler {
 
           // Sanitise filename from Content-Disposition or fileId
           var filename = req.headers.value('x-file-name') ?? fileId;
+          try {
+            filename = Uri.decodeComponent(filename);
+          } catch (_) {}
           filename = filename.split('\\').last.split('/').last;
           if (filename.isEmpty) filename = fileId;
 
@@ -446,24 +465,30 @@ class HttpServerHandler extends TaskHandler {
             return;
           }
 
-          // Stream bytes directly from request to disk — never buffered in RAM.
-          // Manual loop with periodic flush prevents write-queue bloat on fast WiFi
-          // (same pattern as LocalSend: flush every 10 MB to let TCP flow-control
-          //  throttle the sender instead of accumulating unbounded in-memory buffers).
+          // Stream bytes directly from request to disk.
+          // IOSink.add() is non-blocking — each chunk is handed to the OS
+          // kernel immediately without awaiting the write. Internal storage
+          // writes at 100-500 MB/s while LAN delivers at 10-50 MB/s, so the
+          // disk always outpaces the network. No OOM risk, and the TCP receive
+          // window stays open at full speed.
+          // (Awaiting each write, e.g. RandomAccessFile.writeFrom, would block
+          // the chunk-read loop and halve throughput on fast WiFi.)
           final sink = File(outPath).openWrite();
-          int savedBytes = 0;
-          int lastFlushedBytes = 0;
-          const flushInterval = 10 * 1024 * 1024; // 10 MB
-          await for (final chunk in req) {
-            sink.add(chunk);
-            savedBytes += chunk.length;
-            if (savedBytes - lastFlushedBytes >= flushInterval) {
-              await sink.flush();
-              lastFlushedBytes = savedBytes;
+          try {
+            await for (final chunk in req) {
+              sink.add(chunk);
             }
+            await sink.flush();
+          } finally {
+            await sink.close();
           }
-          await sink.flush();
-          await sink.close();
+
+          // If sender cancelled mid-stream, delete the partial file
+          if (session.cancelled) {
+            try { await File(outPath).delete(); } catch (_) {}
+            _json(req, {'error': 'Cancelled'}, status: 409);
+            return;
+          }
 
           // Remove token so it can't be reused
           session.tokens.remove(fileId);

@@ -106,4 +106,43 @@ class Preference {
     final pref = await SharedPreferences.getInstance();
     await pref.remove(storageConnections);
   }
+
+  static const String _keyDeviceCache = 'storage_connection_cache';
+
+  static Future<void> saveStorageConnection(
+      List<Map<String, dynamic>> devices) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyDeviceCache, jsonEncode(devices));
+  }
+
+  static Future<List<Map<String, dynamic>>> getStorageConnection() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_keyDeviceCache);
+    if (raw == null) return [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list.map((e) => e as Map<String, dynamic>).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static const String _keyIsServerMode = 'is_server_mode';
+  static const String _keyLastServerPort = 'last_server_port';
+
+  static Future<void> setServerMode(bool active, {int port = 0}) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyIsServerMode, active);
+    if (port > 0) await prefs.setInt(_keyLastServerPort, port);
+  }
+
+  static Future<bool> getIsServerMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyIsServerMode) ?? false;
+  }
+
+  static Future<int> getLastServerPort() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_keyLastServerPort) ?? 0;
+  }
 }

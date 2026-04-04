@@ -1,38 +1,29 @@
 {
   "project_info": {
-    "project_number": "1018167044542",
-    "project_id": "uncloud-test-a83ee",
-    "storage_bucket": "uncloud-test-a83ee.firebasestorage.app"
+    "project_number": "613300497925",
+    "project_id": "uncloud-app",
+    "storage_bucket": ""
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:1018167044542:android:49a3dff100b388733eb1ef",
+        "mobilesdk_app_id": "1:613300497925:android:uncloudapp",
         "android_client_info": {
           "package_name": "com.example.uncloud_app"
         }
       },
       "oauth_client": [
         {
-          "client_id": "1018167044542-n1cregg3ppcc3li9mash9r61sp9tisn8.apps.googleusercontent.com",
+          "client_id": "613300497925-5ju8f5koqh5e9mitkffq6elihs7qdbv5.apps.googleusercontent.com",
+          "client_type": 1
+        },
+        {
+          "client_id": "613300497925-gm2iu8nk2cgindbc2aut4acia8641lkd.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
-      "api_key": [
-        {
-          "current_key": "AIzaSyDcFVzPTlvdneU8eUwfKRsB6hRSDjsuni0"
-        }
-      ],
-      "services": {
-        "appinvite_service": {
-          "other_platform_oauth_client": [
-            {
-              "client_id": "1018167044542-n1cregg3ppcc3li9mash9r61sp9tisn8.apps.googleusercontent.com",
-              "client_type": 3
-            }
-          ]
-        }
-      }
+      "api_key": [],
+      "services": {}
     }
   ],
   "configuration_version": "1"

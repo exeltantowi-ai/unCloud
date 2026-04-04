@@ -2,9 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:uncloud_app/components/session.dart';
-import 'package:uncloud_app/components/shared.dart';
 import 'package:uncloud_app/dashboard/dashboard.dart';
-import 'package:uncloud_app/model/login.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -17,8 +15,6 @@ class _LoginScreenState extends State<LoginScreen> {
   // final TextEditingController _referralController = TextEditingController();
   final GoogleSignIn _googleSignIn = GoogleSignIn(
     scopes: ['email', 'profile'],
-    serverClientId:
-        '489064653501-n7rrkrj9c8uej0873kp8l91dctvm5bqv.apps.googleusercontent.com', // Web Client ID
   );
 
   Future<void> _signInWithGoogle(BuildContext context) async {
@@ -28,29 +24,19 @@ class _LoginScreenState extends State<LoginScreen> {
       GoogleSignInAccount? account = await _googleSignIn.signIn();
 
       if (account != null) {
-        GoogleSignInAuthentication auth = await account.authentication;
-
-        String? idToken = auth.idToken;
-        LoginModel.login(idToken!).then((result) {
-          if (result.status) {
-            Preference.setPreferenceLogin(
-                account.displayName!,
-                account.email,
-                result.accessToken,
-                result.refreshToken,
-                getGoogleId(result.accessToken));
-            if (!context.mounted) return;
-            Navigator.pushReplacement(
-              context,
-              MaterialPageRoute(builder: (_) => const DashboardScreen()),
-            );
-          } else {
-            if (!context.mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Login gagal')),
-            );
-          }
-        });
+        // Store Google account info directly — no backend call
+        Preference.setPreferenceLogin(
+          account.displayName ?? account.email,
+          account.email,
+          '', // no backend JWT
+          '', // no backend JWT
+          account.id, // Google account ID used for LAN auth
+        );
+        if (!context.mounted) return;
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const DashboardScreen()),
+        );
       }
     } catch (error) {
       if (!context.mounted) return;

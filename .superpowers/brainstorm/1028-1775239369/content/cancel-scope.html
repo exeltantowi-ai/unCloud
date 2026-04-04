@@ -1,0 +1,21 @@
+<h2>Cancel Upload — What gets cancelled?</h2>
+<p class="subtitle">When you tap ✕ on the upload progress bar</p>
+
+<div class="options">
+  <div class="option" data-choice="a" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content">
+      <h3>Cancel everything</h3>
+      <p>Stops the current file <strong>and</strong> all queued files.<br>
+      Progress bar dismisses. Any partially-written file is deleted on the receiver.</p>
+    </div>
+  </div>
+  <div class="option" data-choice="b" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content">
+      <h3>Cancel current file only</h3>
+      <p>Skips the current file, continues uploading the remaining files in the queue.<br>
+      Partial file is cleaned up on the receiver.</p>
+    </div>
+  </div>
+</div>

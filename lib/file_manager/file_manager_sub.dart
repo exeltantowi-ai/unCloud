@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:uncloud_app/components/session.dart';
 import 'package:uncloud_app/helper/helper.dart';
 
 class SubFolderListPage extends StatefulWidget {
@@ -28,6 +30,7 @@ class _SubFolderListPageState extends State<SubFolderListPage> {
   String ip = "";
   String sub = "";
   int port = 0;
+  String _googleId = '';
   int selectedCount = 0;
   bool checkFile = false;
 
@@ -38,7 +41,10 @@ class _SubFolderListPageState extends State<SubFolderListPage> {
     port = widget.port;
     sub = widget.sub;
     _searchController.addListener(() => setState(() {}));
-    _fetchFolderList();
+    Preference.getGoogleID().then((id) {
+      _googleId = id;
+      _fetchFolderList();
+    });
   }
 
   @override
@@ -59,10 +65,20 @@ class _SubFolderListPageState extends State<SubFolderListPage> {
       req.files.add(await http.MultipartFile.fromPath('files', path));
     }
 
-    final resp = await req.send();
-    if (resp.statusCode == 200) {
-      _fetchFolderList();
-    } else {}
+    try {
+      final resp = await req
+          .send()
+          .timeout(const Duration(minutes: 30));
+      if (resp.statusCode == 200) {
+        _fetchFolderList();
+      }
+    } on TimeoutException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Upload timed out')),
+        );
+      }
+    }
   }
 
   Future<void> _pickAndUploadFiles() async {
@@ -127,7 +143,7 @@ class _SubFolderListPageState extends State<SubFolderListPage> {
   Future<void> _fetchFolderList() async {
     setState(() => _isLoading = true);
     try {
-      final url = 'http://$ip:$port/folders/sub?sub=/$sub';
+      final url = 'http://$ip:$port/folders/sub?sub=/$sub&auth=${Uri.encodeComponent(_googleId)}';
       final response = await http.get(Uri.parse(url));
 
       if (response.statusCode == 200) {

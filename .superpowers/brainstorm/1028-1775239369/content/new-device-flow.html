@@ -1,0 +1,30 @@
+<h2>New Device Tap — Which flow?</h2>
+<p class="subtitle">When you tap a device in the "New Devices" tab for the first time</p>
+
+<div class="options">
+  <div class="option" data-choice="a" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content">
+      <h3>Confirm then browse</h3>
+      <p>Dialog: "Connect to Infinix-X6855?" with <strong>Save &amp; Connect</strong> / Cancel.<br>
+      On confirm → session saved → file browser opens → device moves to Saved tab.</p>
+    </div>
+  </div>
+  <div class="option" data-choice="b" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content">
+      <h3>Browse first, ask to save after</h3>
+      <p>File browser opens immediately.<br>
+      After first successful upload → dialog: "Save this device for quick access?" → if yes, moves to Saved tab.</p>
+    </div>
+  </div>
+  <div class="option" data-choice="c" onclick="toggleSelect(this)">
+    <div class="letter">C</div>
+    <div class="content">
+      <h3>Auto-save silently</h3>
+      <p>File browser opens immediately.<br>
+      Session auto-saved after first successful ping — no dialog at all.<br>
+      (Current behaviour, minus the bug that saves too early.)</p>
+    </div>
+  </div>
+</div>
