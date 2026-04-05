@@ -13,12 +13,18 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   /// Initializes the google_sign_in v7 singleton and attempts a lightweight
-  /// silent sign-in on screen load. No serverClientId needed — the app stores
-  /// [account.id] directly and never exchanges an auth code with a backend.
+  /// silent sign-in on screen load.
+  ///
+  /// [serverClientId] is the web client ID from google-services.json (client_type 3).
+  /// Required by the Android Credential Manager API — without it, authenticate()
+  /// fails immediately even though the app itself never sends the ID token to a server.
   @override
   void initState() {
     super.initState();
-    GoogleSignIn.instance.initialize();
+    GoogleSignIn.instance.initialize(
+      serverClientId:
+          '613300497925-gm2iu8nk2cgindbc2aut4acia8641lkd.apps.googleusercontent.com',
+    );
     GoogleSignIn.instance.attemptLightweightAuthentication();
   }
 
@@ -26,7 +32,8 @@ class _LoginScreenState extends State<LoginScreen> {
   ///
   /// Stores the Google account ID (used as the LAN auth token in /ping and
   /// /folders requests) in SharedPreferences via [Preference.setPreferenceLogin].
-  /// No backend JWT exchange — the account.id is the sole auth credential.
+  /// The serverClientId causes an ID token to be generated internally by the
+  /// Credential Manager, but the app discards it — account.id is the sole auth credential.
   ///
   /// Throws [GoogleSignInException] on cancellation or error; the catch block
   /// shows a snackbar so the user can retry.

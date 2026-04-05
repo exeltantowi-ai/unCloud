@@ -13,7 +13,9 @@ import 'package:uncloud_app/data/services/storage_info_service.dart';
 import 'package:uncloud_app/data/services/saved_session_service.dart';
 import 'package:uncloud_app/domain/entities/saved_session.dart';
 import 'package:uncloud_app/domain/entities/storage_info.dart';
-import 'package:uncloud_app/data/services/sync_service.dart';
+import 'package:uncloud_app/data/services/sender_sync_service.dart';
+import 'package:uncloud_app/data/services/sync_registration_service.dart';
+import 'package:uncloud_app/domain/entities/sync_registration.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -34,6 +36,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<Map<String, dynamic>> storagedevices = [];
   List<StorageInfo> _localStorageInfo = [];
   List<SavedSession> _savedSessions = [];
+  Map<String, SyncStatus?> _syncStatuses = {};
   int _sendingTabIndex = 1; // 0 = Saved Sessions, 1 = New Devices
 
   void bindData() async {
@@ -115,7 +118,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
             // Trigger auto-sync when device comes back online
             if (wasDisconnected && imei != imeiAddress) {
-              SyncService.syncDevice(device: d);
+              final deviceId = d['deviceId'] as String? ?? '';
+              if (deviceId.isNotEmpty) {
+                SenderSyncService.syncAllForReceiver(
+                  receiverDeviceId: deviceId,
+                  receiverIp: ip as String,
+                  receiverPort: port as int,
+                  googleId: googleID,
+                );
+              }
             }
 
             return;
@@ -337,6 +348,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     required double freeSpaceMB,
     required double totalSpaceMB,
     bool isSaved = true,
+    SyncStatus? syncStatus,
     VoidCallback? onTap,
     VoidCallback? onDelete,
   }) {
@@ -403,6 +415,53 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       style: TextStyle(fontSize: 11, color: Colors.deepOrange)),
                 ),
               ],
+              if (isSaved && syncStatus != null) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: syncStatus == SyncStatus.upToDate
+                        ? Colors.green.shade50
+                        : Colors.red.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: syncStatus == SyncStatus.upToDate
+                          ? Colors.green.shade300
+                          : Colors.red.shade300,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        syncStatus == SyncStatus.upToDate
+                            ? Icons.check_circle
+                            : syncStatus == SyncStatus.syncing
+                                ? Icons.sync
+                                : Icons.error_outline,
+                        size: 10,
+                        color: syncStatus == SyncStatus.upToDate
+                            ? Colors.green
+                            : Colors.red,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        syncStatus == SyncStatus.upToDate
+                            ? 'Synced'
+                            : syncStatus == SyncStatus.syncing
+                                ? 'Syncing'
+                                : 'Sync needed',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: syncStatus == SyncStatus.upToDate
+                              ? Colors.green[800]
+                              : Colors.red[800],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           ),
           if (isOnline && totalSpaceMB > 0)
@@ -447,6 +506,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           freeSpaceMB: liveDevice['freeSpace'] as double? ?? 0.0,
           totalSpaceMB: liveDevice['totalSpace'] as double? ?? 0.0,
           isSaved: true,
+          syncStatus: _syncStatuses[session.deviceId],
           onTap: isOnline
               ? () => _handleSavedSessionTap(session, liveDevice)
               : () => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -515,9 +575,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         sdFree: liveDevice['sdFreeSpace'] as double? ?? 0.0,
         sdTotal: liveDevice['sdTotalSpace'] as double? ?? 0.0,
         sdCardPath: sdCardPath,
+        receiverDeviceId: session.deviceId,
       );
     } else {
-      _openFolderBrowser(ip: ip, port: port, dest: 'internal');
+      _openFolderBrowser(ip: ip, port: port, dest: 'internal', receiverDeviceId: session.deviceId);
     }
   }
 
@@ -530,6 +591,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     required double sdFree,
     required double sdTotal,
     required String sdCardPath,
+    String receiverDeviceId = '',
   }) {
     showModalBottomSheet(
       context: context,
@@ -556,7 +618,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               color: Colors.blue.shade700,
               onTap: () {
                 Navigator.pop(ctx);
-                _openFolderBrowser(ip: ip, port: port, dest: 'internal');
+                _openFolderBrowser(ip: ip, port: port, dest: 'internal', receiverDeviceId: receiverDeviceId);
               },
             ),
             const SizedBox(height: 8),
@@ -569,7 +631,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               color: Colors.green.shade700,
               onTap: () {
                 Navigator.pop(ctx);
-                _openFolderBrowser(ip: ip, port: port, dest: 'sdcard');
+                _openFolderBrowser(ip: ip, port: port, dest: 'sdcard', receiverDeviceId: receiverDeviceId);
               },
             ),
             const SizedBox(height: 8),
@@ -652,11 +714,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
     required String ip,
     required int port,
     required String dest,
+    String receiverDeviceId = '',
   }) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => FolderListPage(ip: ip, port: port, dest: dest),
+        builder: (_) => FolderListPage(
+          ip: ip,
+          port: port,
+          dest: dest,
+          receiverDeviceId: receiverDeviceId,
+        ),
       ),
     );
   }
@@ -702,7 +770,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 }
               }
               if (mounted) {
-                _openFolderBrowser(ip: ip, port: port, dest: 'internal');
+                _openFolderBrowser(
+                  ip: ip,
+                  port: port,
+                  dest: 'internal',
+                  receiverDeviceId: d['deviceId'] as String? ?? '',
+                );
               }
             },
             child: const Text('Save & Connect'),
@@ -710,6 +783,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _refreshSyncStatuses(List<SavedSession> sessions) async {
+    final statuses = <String, SyncStatus?>{};
+    for (final s in sessions) {
+      statuses[s.deviceId] =
+          await SyncRegistrationService.getReceiverStatus(s.deviceId);
+    }
+    if (mounted) setState(() => _syncStatuses = statuses);
   }
 
   Future<void> loadStorage() async {
@@ -721,6 +803,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _sendingTabIndex = sessions.isEmpty ? 1 : 0;
       });
     }
+    _refreshSyncStatuses(sessions);
 
     // Show cached device list immediately
     final cached = await Preference.getStorageConnection();
@@ -906,13 +989,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       children: [
                         Expanded(
                           child: GestureDetector(
-                            onTap: () {
-                              setState(() {
-                                if (selectedIndex == 1) {
-                                  generateLocalConnection(0);
-                                }
-                                selectedIndex = 0;
-                              });
+                            onTap: () async {
+                              if (selectedIndex == 1) {
+                                // Stop Sender sync service before becoming Receiver
+                                await PlatformServiceFactory.instance.stopSyncService();
+                                await generateLocalConnection(0);
+                              }
+                              if (mounted) setState(() => selectedIndex = 0);
                               StorageInfoService.queryLocal().then((info) {
                                 if (mounted) setState(() => _localStorageInfo = info);
                               });
@@ -947,7 +1030,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               if (selectedIndex == 0) {
                                 await stopService();
                                 // Fix 2: restart UDP discovery now that we're in Sending mode
-                                loadStorage();
+                                // await so _sendingTabIndex is set before DefaultTabController is created
+                                await loadStorage();
+                                // Start background sync service for Sender
+                                await PlatformServiceFactory.instance.startSyncService();
                               }
                               if (mounted) setState(() => selectedIndex = 1);
                             },

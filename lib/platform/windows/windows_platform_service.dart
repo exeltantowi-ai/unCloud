@@ -90,4 +90,11 @@ class WindowsPlatformService implements IPlatformService {
   /// Always returns false — background server is not implemented on Windows.
   @override
   Future<bool> isServerRunning() async => false;
+
+  @override
+  Future<void> startSyncService() async {}
+  @override
+  Future<void> stopSyncService() async {}
+  @override
+  Future<bool> isSyncServiceRunning() async => false;
 }

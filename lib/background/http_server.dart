@@ -573,31 +573,42 @@ class HttpServerHandler extends TaskHandler {
     req.response.close();
   }
 
+  static const _syncFolderName = 'File Synchronization';
+
   Future<List<Map<String, dynamic>>> _listTopLevelFolders() async {
     final Directory dir = await getRootDir("");
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
 
+    // Ensure the sync folder exists on the Receiver
+    final syncDir = Directory('${dir.path}/$_syncFolderName');
+    if (!await syncDir.exists()) {
+      await syncDir.create(recursive: true);
+    }
+
     final List<Map<String, dynamic>> result = [];
 
     await for (final entity in dir.list(followLinks: false)) {
+      final name = p.basename(entity.path);
+      // Skip the sync folder here — we prepend it manually below
+      if (name == _syncFolderName) continue;
+
       final stat = await entity.stat();
 
       if (entity is Directory) {
-        // Tambahkan folder
         result.add({
-          'name': p.basename(entity.path),
+          'name': name,
           'modified': stat.modified.toIso8601String(),
           'path': entity.path,
           'type': 'folder',
+          'locked': false,
         });
       } else if (entity is File) {
-        // Tambahkan hanya gambar
         final ext = p.extension(entity.path).toLowerCase();
         if (['.jpg', '.jpeg', '.png', '.webp', '.gif'].contains(ext)) {
           result.add({
-            'name': p.basename(entity.path),
+            'name': name,
             'modified': stat.modified.toIso8601String(),
             'path': entity.path,
             'type': 'image',
@@ -605,7 +616,7 @@ class HttpServerHandler extends TaskHandler {
           });
         } else if (isDocumentFile(ext)) {
           result.add({
-            'name': p.basename(entity.path),
+            'name': name,
             'modified': stat.modified.toIso8601String(),
             'path': entity.path,
             'type': 'file',
@@ -615,10 +626,20 @@ class HttpServerHandler extends TaskHandler {
       }
     }
 
-    // Urutkan berdasarkan tanggal modified terbaru
+    // Sort user folders by most-recently modified
     result.sort(
       (a, b) => (b['modified'] as String).compareTo(a['modified'] as String),
     );
+
+    // Prepend the locked "File Synchronization" folder
+    final syncStat = await syncDir.stat();
+    result.insert(0, {
+      'name': _syncFolderName,
+      'modified': syncStat.modified.toIso8601String(),
+      'path': syncDir.path,
+      'type': 'folder',
+      'locked': true, // client uses this to disable rename/delete
+    });
 
     return result;
   }

@@ -6,7 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:mime/mime.dart';
 import 'package:uncloud_app/presentation/file_manager/file_manager_sub.dart';
+import 'package:uncloud_app/presentation/file_manager/sync_folder_page.dart';
 import 'package:uncloud_app/components/session.dart';
+import 'package:uncloud_app/data/services/sync_registration_service.dart';
+import 'package:uncloud_app/domain/entities/sync_registration.dart';
 import 'package:uncloud_app/helper/helper.dart';
 
 // ── Upload progress snapshot ─────────────────────────────────────────────────
@@ -49,10 +52,12 @@ class FolderListPage extends StatefulWidget {
   final String ip;
   final int port;
   final String dest; // 'internal' or 'sdcard'
+  final String receiverDeviceId;
   const FolderListPage({
     super.key,
     required this.ip,
     required this.port,
+    required this.receiverDeviceId,
     this.dest = 'internal',
   });
 
@@ -60,7 +65,8 @@ class FolderListPage extends StatefulWidget {
   State<FolderListPage> createState() => _FolderListPageState();
 }
 
-class _FolderListPageState extends State<FolderListPage> {
+class _FolderListPageState extends State<FolderListPage>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _searchController = TextEditingController();
   final TextEditingController _folderNameController = TextEditingController();
   List<Map<String, dynamic>> _folders = [];
@@ -75,21 +81,45 @@ class _FolderListPageState extends State<FolderListPage> {
   String _uploadSessionId = '';
   String _uploadBaseUrl = '';
 
+  // Sync status for header icon
+  SyncStatus? _syncStatus;
+  late final AnimationController _syncRotateController;
+
   @override
   void initState() {
     super.initState();
     ip = widget.ip;
     port = widget.port;
+    _syncRotateController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 2),
+    );
     _searchController.addListener(() => setState(() {}));
     Preference.getGoogleID().then((id) {
       _googleId = id;
       _fetchFolderList();
     });
+    _refreshSyncStatus();
+  }
+
+  Future<void> _refreshSyncStatus() async {
+    if (widget.receiverDeviceId.isEmpty) return;
+    final status = await SyncRegistrationService.getReceiverStatus(
+        widget.receiverDeviceId);
+    if (!mounted) return;
+    setState(() => _syncStatus = status);
+    if (status == SyncStatus.syncing) {
+      _syncRotateController.repeat();
+    } else {
+      _syncRotateController.stop();
+      _syncRotateController.reset();
+    }
   }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _syncRotateController.dispose();
     super.dispose();
   }
 
@@ -114,6 +144,7 @@ class _FolderListPageState extends State<FolderListPage> {
                     'type': e['type']?.toString() ?? '',
                     'path': e['path']?.toString() ?? '',
                     'order': e['type']?.toString() == 'folder' ? 1 : 2,
+                    'locked': e['locked'] == true,
                     'checked': false
                   })
               .toList();
@@ -456,6 +487,42 @@ class _FolderListPageState extends State<FolderListPage> {
                     height: 42,
                     fit: BoxFit.contain,
                   ),
+                  const Spacer(),
+                  // Rotating sync icon — always visible when connected to a receiver
+                  if (widget.receiverDeviceId.isNotEmpty)
+                    GestureDetector(
+                      onTap: () async {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => SyncFolderPage(
+                              receiverDeviceId: widget.receiverDeviceId,
+                              receiverIp: ip,
+                              receiverPort: port,
+                            ),
+                          ),
+                        );
+                        _refreshSyncStatus();
+                      },
+                      child: AnimatedBuilder(
+                        animation: _syncRotateController,
+                        builder: (_, child) => Transform.rotate(
+                          angle: _syncRotateController.value * 6.2832,
+                          child: child,
+                        ),
+                        child: Icon(
+                          Icons.sync,
+                          size: 26,
+                          color: _syncStatus == SyncStatus.syncing
+                              ? Colors.blue
+                              : _syncStatus == SyncStatus.failed
+                                  ? Colors.red
+                                  : _syncStatus == SyncStatus.upToDate
+                                      ? Colors.green
+                                      : Colors.grey,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -593,7 +660,23 @@ class _FolderListPageState extends State<FolderListPage> {
                                         ? 150
                                         : 0),
                                 child: ListTile(
-                                  onTap: () {
+                                  onTap: () async {
+                                    // Locked "File Synchronization" folder
+                                    if (folder['locked'] == true) {
+                                      await Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => SyncFolderPage(
+                                            receiverDeviceId:
+                                                widget.receiverDeviceId,
+                                            receiverIp: ip,
+                                            receiverPort: port,
+                                          ),
+                                        ),
+                                      );
+                                      _refreshSyncStatus();
+                                      return;
+                                    }
                                     if (checkFile) {
                                       if (folder['checked']) {
                                         folder['checked'] = false;
@@ -634,7 +717,10 @@ class _FolderListPageState extends State<FolderListPage> {
                                   contentPadding: const EdgeInsets.symmetric(
                                       horizontal: hPad),
                                   leading: () {
-                                    if (folder['type'] == 'image') {
+                                    if (folder['locked'] == true) {
+                                      return const Icon(Icons.sync,
+                                          color: Colors.blue, size: 36);
+                                    } else if (folder['type'] == 'image') {
                                       return Image.network(
                                         thumbUrl,
                                         fit: BoxFit.cover,

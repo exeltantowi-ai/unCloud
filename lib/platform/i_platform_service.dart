@@ -82,4 +82,16 @@ abstract class IPlatformService {
 
   /// Returns true if the background HTTP server is currently active.
   Future<bool> isServerRunning();
+
+  /// Starts the Sender background sync foreground service.
+  ///
+  /// Android: uses flutter_foreground_task in 'sync' mode.
+  /// iOS/Windows/Linux: stub — no-op.
+  Future<void> startSyncService();
+
+  /// Stops the Sender background sync service if running.
+  Future<void> stopSyncService();
+
+  /// Returns true if the background sync service is currently active.
+  Future<bool> isSyncServiceRunning();
 }

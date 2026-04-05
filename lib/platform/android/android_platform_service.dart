@@ -150,6 +150,21 @@ class AndroidPlatformService implements IPlatformService {
     return await FlutterForegroundTask.isRunningService;
   }
 
+  @override
+  Future<void> startSyncService() async {
+    await ForegroundHelper.startSyncService();
+  }
+
+  @override
+  Future<void> stopSyncService() async {
+    await ForegroundHelper.stopSyncService();
+  }
+
+  @override
+  Future<bool> isSyncServiceRunning() async {
+    return ForegroundHelper.isSyncServiceRunning();
+  }
+
   /// Detects the SD card root path by filtering path_provider external dirs.
   ///
   /// Android's getExternalStorageDirectories returns app-specific paths under

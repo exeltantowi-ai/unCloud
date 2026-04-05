@@ -52,4 +52,24 @@ class ForegroundHelper {
   static Future<void> stopService() async {
     await FlutterForegroundTask.stopService();
   }
+
+  // ── Sender sync service ───────────────────────────────────────────────────
+
+  static Future<void> startSyncService() async {
+    await FlutterForegroundTask.saveData(
+        key: 'service_mode', value: 'sync');
+    await FlutterForegroundTask.startService(
+      notificationTitle: 'unCloud Sync',
+      notificationText: 'Starting sync…',
+      callback: startCallback,
+    );
+  }
+
+  static Future<void> stopSyncService() async {
+    await FlutterForegroundTask.stopService();
+  }
+
+  static Future<bool> isSyncServiceRunning() async {
+    return FlutterForegroundTask.isRunningService;
+  }
 }
